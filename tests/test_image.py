@@ -71,3 +71,13 @@ def test_small_dark_blobs_dropped():
     cv2.circle(img, (x, y), 10, (0, 0, 0), -1)  # stove burner / stair arrow sized blob
     mask, _ = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     assert not mask[y - 12:y + 12, x - 12:x + 12].any()
+
+
+def test_dark_grey_appliance_touching_wall_dropped():
+    img = render(replace(BOX_PLAN, doors=[], windows=[], labels=[]))
+    x0, y0 = map(int, to_px(BOX_PLAN, (1.0, 0.075)))
+    img[y0:y0 + 60, x0:x0 + 60] = (80, 80, 80)  # dark-grey stove against the top wall
+    for cx, cy, r in ((x0 + 18, y0 + 18, 12), (x0 + 42, y0 + 42, 10)):
+        cv2.circle(img, (cx, cy), r, (0, 0, 0), 2)  # burner rings
+    mask, _ = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    assert not mask[y0 + 5:y0 + 60, x0:x0 + 60].any()

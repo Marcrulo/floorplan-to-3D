@@ -1,0 +1,61 @@
+import math
+from dataclasses import replace
+
+import cv2
+
+from floorplan.image import wall_mask
+from floorplan.walls import vectorize_walls
+from synth import BOX_PLAN, SynthPlan, render, to_px
+
+
+def _near(a, b, tol):
+    return math.dist(a, b) <= tol
+
+
+def _vec(plan):
+    mask, t = wall_mask(cv2.cvtColor(render(plan), cv2.COLOR_BGR2GRAY))
+    return vectorize_walls(mask, t)
+
+
+def test_box_walls_recovered():
+    plan = replace(BOX_PLAN, doors=[], windows=[], labels=[])
+    walls = _vec(plan)
+    assert len(walls) == 7  # top and bottom split at the interior wall's T-junctions (4) + left + right + interior
+    corners = [to_px(plan, c) for c in [(0, 0), (6, 0), (6, 4), (0, 4)]]
+    ends = [w.start for w in walls] + [w.end for w in walls]
+    for c in corners:
+        assert any(_near(c, e, 3) for e in ends)
+    for w in walls:  # axis-aligned exactly
+        assert w.start[0] == w.end[0] or w.start[1] == w.end[1]
+    corner_walls = [w for w in walls if any(_near(w.start, c, 3) or _near(w.end, c, 3) for c in corners)]
+    assert all(w.wall_at_start or w.wall_at_end for w in corner_walls)
+
+
+def test_diagonal_wall_kept():
+    plan = SynthPlan(walls=[((0, 0), (4, 0)), ((4, 0), (4, 3)), ((4, 3), (0, 3)), ((0, 3), (0, 0)), ((0, 1.5), (2, 3))],
+                     doors=[], windows=[], labels=[], px_per_m=100)
+    diag = [w for w in _vec(plan) if w.start[0] != w.end[0] and w.start[1] != w.end[1]]
+    assert len(diag) == 1
+    a = math.degrees(math.atan2(diag[0].end[1] - diag[0].start[1], diag[0].end[0] - diag[0].start[0])) % 180
+    assert abs(a - 36.87) < 3
+
+
+def test_free_end_reaches_wall_face():
+    plan = SynthPlan(walls=[((0, 0), (3, 0))], doors=[], windows=[], labels=[], px_per_m=100)
+    (w,) = _vec(plan)
+    xs = sorted([w.start[0], w.end[0]])
+    assert abs(xs[0] - (to_px(plan, (0, 0))[0] - 7.5)) <= 3
+    assert abs(xs[1] - (to_px(plan, (3, 0))[0] + 7.5)) <= 3
+
+
+def test_each_wall_keeps_its_own_thickness():
+    img = render(replace(BOX_PLAN, doors=[], windows=[], labels=[]))
+    a = tuple(map(int, to_px(BOX_PLAN, (3.5, 2.0))))
+    b = tuple(map(int, to_px(BOX_PLAN, (6.0, 2.0))))
+    cv2.line(img, a, b, (0, 0, 0), 9)  # thinner interior wall
+    mask, t = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    walls = vectorize_walls(mask, t)
+    thin = [w for w in walls if w.start[1] == w.end[1] and abs(w.start[1] - a[1]) < 3]
+    assert thin and all(abs(w.thickness - 9) <= 2 for w in thin)
+    outer = [w for w in walls if w.start[0] == w.end[0] and abs(w.start[0] - to_px(BOX_PLAN, (0, 0))[0]) < 3]
+    assert outer and all(abs(w.thickness - 15) <= 2 for w in outer)

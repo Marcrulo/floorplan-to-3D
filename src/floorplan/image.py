@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 from skimage.morphology import skeletonize
 
-DARK = 100  # walls are solid black; the stove symbol (~128-150) and coloured fills are lighter
+DARK = 50  # walls are solid black (0-12); dark-grey appliance fills (~80) and coloured fills are lighter
 
 
 def load_gray(path: str) -> np.ndarray:

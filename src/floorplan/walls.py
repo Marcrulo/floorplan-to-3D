@@ -1,0 +1,258 @@
+"""Wall mask -> straight wall segments with shared, joined endpoints."""
+from __future__ import annotations
+
+import math
+
+import cv2
+import numpy as np
+from skimage.morphology import skeletonize
+
+from floorplan.model import Pt, Wall
+
+SPUR_FACTOR = 1.0  # spurs shorter than one wall thickness are skeleton noise (jamb stubs are longer)
+MERGE_FACTOR = 0.5  # nodes closer than this many thicknesses are one junction
+SNAP_DEG = 3.0
+SNAP_PX = 2.0
+KINK_FACTOR = 0.75  # bends deviating less than this many thicknesses from straight are skeleton noise
+
+_NB = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
+
+
+class _UF:
+    def __init__(self) -> None:
+        self.p: dict[int, int] = {}
+
+    def find(self, a: int) -> int:
+        self.p.setdefault(a, a)
+        while self.p[a] != a:
+            self.p[a] = self.p[self.p[a]]
+            a = self.p[a]
+        return a
+
+    def union(self, a: int, b: int) -> None:
+        self.p[self.find(a)] = self.find(b)
+
+
+def _trace(skel: np.ndarray) -> tuple[dict[int, Pt], list[tuple[int, int, list[Pt]]]]:
+    """Skeleton -> (node positions, edges as (node_a, node_b, pixel path a..b))."""
+    h, w = skel.shape
+    sk = skel.astype(np.uint8)
+    nbcount = cv2.filter2D(sk, -1, np.array([[1, 1, 1], [1, 0, 1], [1, 1, 1]], np.float32), borderType=cv2.BORDER_CONSTANT)
+    nodepx = (sk == 1) & (nbcount != 2)
+    _, lab = cv2.connectedComponents(cv2.dilate(nodepx.astype(np.uint8), np.ones((3, 3), np.uint8)), connectivity=8)
+    node_of = np.where(nodepx, lab, 0).astype(np.int64)
+
+    def nbrs(y: int, x: int):
+        for dy, dx in _NB:
+            yy, xx = y + dy, x + dx
+            if 0 <= yy < h and 0 <= xx < w and sk[yy, xx]:
+                yield yy, xx
+
+    visited = np.zeros((h, w), bool)
+    edges: list[tuple[int, int, list[Pt]]] = []
+
+    def walk(start: tuple[int, int], first: tuple[int, int]) -> None:
+        na = int(node_of[start])
+        path = [start, first]
+        visited[first] = True
+        prev, cur = start, first
+        while True:
+            end = None
+            for q in nbrs(*cur):
+                if q != prev and node_of[q] and (node_of[q] != na or len(path) > 3):
+                    end = q
+                    break
+            if end is not None:
+                path.append(end)
+                edges.append((na, int(node_of[end]), [(float(x), float(y)) for y, x in path]))
+                return
+            nxt = next((q for q in nbrs(*cur) if q != prev and not visited[q] and not node_of[q]), None)
+            if nxt is None:  # dead end without a node pixel (should not happen); keep what we have
+                edges.append((na, na, [(float(x), float(y)) for y, x in path]))
+                return
+            visited[nxt] = True
+            path.append(nxt)
+            prev, cur = cur, nxt
+
+    for y, x in zip(*np.nonzero(nodepx)):
+        for q in list(nbrs(y, x)):
+            if not node_of[q] and not visited[q]:
+                walk((y, x), q)
+
+    # Closed loops without any junction (e.g. a plain rectangle): seed an artificial node.
+    next_label = int(node_of.max()) + 1
+    for y, x in zip(*np.nonzero((sk == 1) & ~visited & ~nodepx)):
+        if visited[y, x]:
+            continue
+        node_of[y, x] = next_label
+        nodepx[y, x] = True
+        visited[y, x] = True
+        for q in list(nbrs(y, x)):
+            if not node_of[q] and not visited[q]:
+                walk((y, x), q)
+                break
+        next_label += 1
+
+    pos: dict[int, Pt] = {}
+    for label in np.unique(node_of[nodepx]):
+        ys, xs = np.nonzero(node_of == label)
+        pos[int(label)] = (float(xs.mean()), float(ys.mean()))
+    return pos, edges
+
+
+def _prune_spurs(edges: list[tuple[int, int, list[Pt]]], min_len: float) -> list[tuple[int, int, list[Pt]]]:
+    while True:
+        deg: dict[int, int] = {}
+        for a, b, _ in edges:
+            deg[a] = deg.get(a, 0) + 1
+            deg[b] = deg.get(b, 0) + 1
+        spurs = [e for e in edges if e[0] != e[1] and len(e[2]) < min_len
+                 and ((deg[e[0]] == 1 and deg[e[1]] >= 3) or (deg[e[1]] == 1 and deg[e[0]] >= 3))]
+        if not spurs:
+            return edges
+        edges = [e for e in edges if e not in spurs]
+
+
+def _angle_deg(p: Pt, q: Pt) -> float:
+    return math.degrees(math.atan2(q[1] - p[1], q[0] - p[0]))
+
+
+def _deviation(p: list[float], a: list[float], b: list[float]) -> float:
+    """Distance of p from the line through a and b."""
+    L = math.dist(a, b)
+    if L == 0:
+        return math.dist(p, a)
+    return abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / L
+
+
+def _thickness(mask: np.ndarray, p: Pt, q: Pt, t: float) -> float:
+    """Median wall width measured across the wall, away from its ends."""
+    L = math.dist(p, q)
+    if L < 1:
+        return t
+    ux, uy = (q[0] - p[0]) / L, (q[1] - p[1]) / L
+    nx, ny = -uy, ux
+    h, w = mask.shape
+
+    def inside(x: float, y: float) -> bool:
+        xi, yi = int(round(x)), int(round(y))
+        return 0 <= yi < h and 0 <= xi < w and bool(mask[yi, xi])
+
+    widths = []
+    for i in range(int(L) + 1):
+        if i < t or L - i < t:
+            continue
+        cx, cy = p[0] + ux * i, p[1] + uy * i
+        if not inside(cx, cy):
+            continue
+        up = next((k for k in range(1, int(4 * t)) if not inside(cx + nx * k, cy + ny * k)), None)
+        dn = next((k for k in range(1, int(4 * t)) if not inside(cx - nx * k, cy - ny * k)), None)
+        if up is not None and dn is not None:
+            widths.append(up + dn - 1)
+    return float(np.median(widths)) if widths else t
+
+
+def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
+    t = thickness
+    skel = skeletonize(mask.astype(bool))
+    pos, edges = _trace(skel)
+    edges = _prune_spurs(edges, SPUR_FACTOR * t)
+
+    # Polyline simplification: every polyline segment becomes a wall between two nodes.
+    nodes: dict[int, list[float]] = {k: list(v) for k, v in pos.items()}
+    next_id = max(nodes, default=0) + 1
+    segs: list[tuple[int, int]] = []
+    eps = max(2.0, t / 4)
+    for a, b, path in edges:
+        approx = cv2.approxPolyDP(np.array(path, np.float32).reshape(-1, 1, 2), eps, False).reshape(-1, 2)
+        chain = [a]
+        for x, y in approx[1:-1]:
+            nodes[next_id] = [float(x), float(y)]
+            chain.append(next_id)
+            next_id += 1
+        chain.append(b)
+        segs += [(chain[i], chain[i + 1]) for i in range(len(chain) - 1)]
+
+    # Merge nodes closer than one wall thickness (corner forks, skeleton jitter).
+    uf = _UF()
+    ids = list(nodes)
+    pts = np.array([nodes[i] for i in ids]) if ids else np.zeros((0, 2))
+    for i in range(len(ids)):
+        d = np.hypot(*(pts[i + 1:] - pts[i]).T) if i + 1 < len(ids) else np.array([])
+        for j in np.nonzero(d < MERGE_FACTOR * t)[0]:
+            uf.union(ids[i], ids[i + 1 + j])
+    groups: dict[int, list[int]] = {}
+    for i in ids:
+        groups.setdefault(uf.find(i), []).append(i)
+    nodes = {r: [float(np.mean([nodes[i][0] for i in g])), float(np.mean([nodes[i][1] for i in g]))] for r, g in groups.items()}
+    segs = list({tuple(sorted((uf.find(a), uf.find(b)))) for a, b in segs if uf.find(a) != uf.find(b)})
+
+    def snap() -> None:
+        for axis in (1, 0):  # 1: horizontal walls share y; 0: vertical walls share x
+            suf = _UF()
+            for a, b in segs:
+                p, q = nodes[a], nodes[b]
+                ang = abs(_angle_deg(p, q)) % 180
+                off = abs(q[axis] - p[axis])
+                along = ang if axis == 1 else abs(ang - 90)
+                if min(along, 180 - along) < SNAP_DEG or off <= SNAP_PX:
+                    suf.union(a, b)
+            gs: dict[int, list[int]] = {}
+            for n in suf.p:
+                gs.setdefault(suf.find(n), []).append(n)
+            for g in gs.values():
+                v = float(np.median([nodes[n][axis] for n in g]))
+                for n in g:
+                    nodes[n][axis] = v
+
+    def dissolve(tol: float) -> None:
+        """Remove degree-2 nodes lying within `tol` px of the line through their neighbours."""
+        nonlocal segs
+        changed = True
+        while changed:
+            changed = False
+            inc: dict[int, list[tuple[int, int]]] = {}
+            for sg in segs:
+                inc.setdefault(sg[0], []).append(sg)
+                inc.setdefault(sg[1], []).append(sg)
+            for n, ss in inc.items():
+                if len(ss) != 2:
+                    continue
+                (a1, b1), (a2, b2) = ss
+                o1 = b1 if a1 == n else a1
+                o2 = b2 if a2 == n else a2
+                if o1 == o2:
+                    continue
+                if _deviation(nodes[n], nodes[o1], nodes[o2]) <= tol:
+                    segs = [sg for sg in segs if sg not in ss] + [tuple(sorted((o1, o2)))]
+                    changed = True
+                    break
+
+    dissolve(KINK_FACTOR * t)
+    snap()
+    dissolve(0.5)
+
+    thick = {s: _thickness(mask, tuple(nodes[s[0]]), tuple(nodes[s[1]]), t) for s in segs}
+
+    deg: dict[int, list[tuple[int, int]]] = {}
+    for s in segs:
+        deg.setdefault(s[0], []).append(s)
+        deg.setdefault(s[1], []).append(s)
+
+    def endpoint(s: tuple[int, int], n: int) -> Pt:
+        p = nodes[n]
+        if len(deg[n]) != 1:
+            return (p[0], p[1])
+        o = nodes[s[1] if s[0] == n else s[0]]
+        L = math.dist(p, o) or 1.0
+        e = thick[s] / 2  # free end: extend from the skeleton end to the wall face
+        return (p[0] + (p[0] - o[0]) / L * e, p[1] + (p[1] - o[1]) / L * e)
+
+    segs.sort(key=lambda s: (min(nodes[s[0]][1], nodes[s[1]][1]), min(nodes[s[0]][0], nodes[s[1]][0])))
+    wid = {s: f"w{i}" for i, s in enumerate(segs)}
+    walls = []
+    for s in segs:
+        a, b = s
+        other = lambda n: next((wid[o] for o in deg[n] if o != s), None) if len(deg[n]) == 2 else None  # noqa: E731
+        walls.append(Wall(wid[s], endpoint(s, a), endpoint(s, b), thick[s], other(a), other(b)))
+    return walls
