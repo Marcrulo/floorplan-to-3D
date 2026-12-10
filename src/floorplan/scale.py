@@ -1,0 +1,53 @@
+"""Pixels-per-metre from the plan's own metre labels."""
+from __future__ import annotations
+
+import statistics
+
+import numpy as np
+
+from floorplan.ocr import Word
+
+AGREEMENT = 0.05
+
+
+class ScaleError(Exception):
+    pass
+
+
+def _ray(mask: np.ndarray, x: int, y: int, dx: int, dy: int) -> int | None:
+    """Distance from (x, y) to the first wall pixel in direction (dx, dy); None if the ray leaves the image."""
+    h, w = mask.shape
+    d = 0
+    while True:
+        d += 1
+        cx, cy = x + dx * d, y + dy * d
+        if not (0 <= cx < w and 0 <= cy < h):
+            return None
+        if mask[cy, cx]:
+            return d
+
+
+def estimate_scale(mask: np.ndarray, lengths: list[tuple[float, Word]]) -> float:
+    candidates = []
+    for value, word in lengths:
+        if value <= 0:
+            continue
+        x, y = (int(round(c)) for c in word.center)
+        if not (0 <= x < mask.shape[1] and 0 <= y < mask.shape[0]) or mask[y, x]:
+            continue
+        dl, dr, du, dd = (_ray(mask, x, y, dx, dy) for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)))
+        # A label sits beside the wall it measures along: nearest wall horizontal -> horizontal span.
+        # A ray that escapes the image went out through an opening (window/door) in that nearby
+        # wall, so it counts as nearest for choosing the axis.
+        near = lambda d: 0 if d is None else d  # noqa: E731
+        horizontal = min(near(du), near(dd)) <= min(near(dl), near(dr))
+        a, b = (dl, dr) if horizontal else (du, dd)
+        if a is None or b is None:
+            continue
+        candidates.append((a + b - 1) / value)
+    if candidates:
+        m = statistics.median(candidates)
+        kept = [c for c in candidates if abs(c - m) <= AGREEMENT * m]
+        if len(kept) >= 2:
+            return float(sum(kept) / len(kept))
+    raise ScaleError("Could not determine scale from the plan's labels; pass --scale <pixels per metre>")
