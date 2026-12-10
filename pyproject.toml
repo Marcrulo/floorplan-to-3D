@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "floorplan2sh3d"
+version = "0.1.0"
+description = "Convert Danish listing floor plan images into Sweet Home 3D homes"
+requires-python = ">=3.12"
+# OpenCV (cv2) is used from the system installation and is intentionally not listed.
+dependencies = ["numpy", "pillow", "scikit-image", "pytesseract"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+floorplan2sh3d = "floorplan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+floorplan = ["assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
