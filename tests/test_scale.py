@@ -50,3 +50,26 @@ def test_scale_takes_the_largest_agreeing_group_not_the_median():
     bad = [(span / 130, word_at(BOX_PLAN, (1.7, 3.6), "x")), (span / 140, word_at(BOX_PLAN, (1.7, 3.6), "y"))]
     s = estimate_scale(mask, good + bad, t)
     assert abs(s - 100) / 100 < 0.03, s
+
+
+def _room_mask(w_px, h_px):
+    import numpy as np
+    mask = np.zeros((h_px + 200, w_px + 200), bool)
+    mask[80:100, 80:w_px + 120] = mask[h_px + 100:h_px + 120, 80:w_px + 120] = True
+    mask[80:h_px + 120, 80:100] = mask[80:h_px + 120, w_px + 100:w_px + 120] = True
+    return mask
+
+
+def test_scale_from_room_size_pair_either_order():
+    from floorplan.ocr import Word
+    mask = _room_mask(400, 300)  # 4.00 m x 3.00 m inside at 100 px/m
+    label = Word("4,00mx3,00m", (240, 240, 120, 20), 95)
+    assert estimate_scale(mask, [], 20, [(4.00, 3.00, label)]) == pytest.approx(100, rel=0.01)
+    assert estimate_scale(mask, [], 20, [(3.00, 4.00, label)]) == pytest.approx(100, rel=0.01)
+
+
+def test_misread_room_size_pair_cannot_set_the_scale_alone():  # e.g. 11,38 read as 1,38: only its other side counts
+    from floorplan.ocr import Word
+    mask = _room_mask(400, 300)
+    with pytest.raises(ScaleError):
+        estimate_scale(mask, [], 20, [(1.38, 3.00, Word("138mx300m", (240, 240, 120, 20), 95))])

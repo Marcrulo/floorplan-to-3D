@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -37,11 +37,17 @@ NAME_MIN_CONF = 60
 SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
 
 
+# A room's size written once in its middle (home.dk): "3,23 m x 4,10 m", often read as "323mx410m" or split
+# over several words. The point may be lost; the last two digits are always the centimetres.
+PAIR_RE = re.compile(r"^(\d{1,2}[,.]?\d{2})m?[x×]+(\d{1,2}[,.]?\d{2})m?$", re.IGNORECASE)
+
+
 @dataclass
 class Labels:
     lengths: list[tuple[float, Word]]
     height_m: float | None
     names: list[Word]
+    pairs: list[tuple[float, float, Word]] = field(default_factory=list)  # (first, second, the label)
 
 
 def _tesseract(img: np.ndarray, factor: float) -> list[Word]:
@@ -123,7 +129,47 @@ def _metres(text: str) -> float | None:
     return None
 
 
+def _pair_metres(s: str) -> float:
+    digits = s.replace(",", "").replace(".", "")
+    return float(f"{digits[:-2]}.{digits[-2:]}")
+
+
+def _overlap(a: Word, b: Word) -> bool:
+    ax, ay, aw, ah = a.box
+    bx, by, bw, bh = b.box
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def _pairs(words: list[Word]) -> list[tuple[float, float, Word]]:
+    """Room sizes "A m x B m", from one word or a run of words on one line (overlapping re-readings skipped)."""
+    found: list[tuple[float, float, Word]] = []
+    for w in words:
+        x, y, bw, bh = w.box
+        line = sorted((o for o in words if o is not w and abs(o.center[1] - w.center[1]) < bh / 2 and o.box[0] > x),
+                      key=lambda o: o.box[0])
+        run = [w]
+        for o in [None] + line:
+            if o is not None:
+                end = run[-1].box[0] + run[-1].box[2]
+                if o.box[0] < end - 2:
+                    continue  # another reading of text already in the run
+                if o.box[0] - end > 1.5 * bh:
+                    break
+                run.append(o)
+            if m := PAIR_RE.match("".join(r.text for r in run)):
+                x1 = max(r.box[0] + r.box[2] for r in run)
+                y0, y1 = min(r.box[1] for r in run), max(r.box[1] + r.box[3] for r in run)
+                label = Word(" ".join(r.text for r in run), (x, y0, x1 - x, y1 - y0), min(r.conf for r in run))
+                a, b = _pair_metres(m.group(1)), _pair_metres(m.group(2))
+                if not any((a, b) == (fa, fb) and _overlap(label, fw) for fa, fb, fw in found):
+                    found.append((a, b, label))
+                break
+    return found
+
+
 def parse_labels(words: list[Word]) -> Labels:
+    pairs = _pairs(words)
+    words = [w for w in words if not any(_overlap(w, p) for _, _, p in pairs)]
     lengths: list[tuple[float, Word]] = []
     height: float | None = None
     for w in words:
@@ -143,4 +189,4 @@ def parse_labels(words: list[Word]) -> Labels:
             lengths.append((value, w))
     names = [w for w in words if _is_room_name(w.text) and w.conf >= NAME_MIN_CONF
              and w.text.rstrip(":").upper() not in HEIGHT_WORDS]
-    return Labels(lengths, height, names)
+    return Labels(lengths, height, names, pairs)

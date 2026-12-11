@@ -40,7 +40,7 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
     words = read_words(gray, mask)
     labels = parse_labels(words)
     # One drawing, one scale: every floor's labels agree on it. --scale is in pixels of the original image.
-    px_per_m = scale * factor if scale else estimate_scale(mask, labels.lengths, t)
+    px_per_m = scale * factor if scale else estimate_scale(mask, labels.lengths, t, labels.pairs)
     floors = split_floors(mask, words, t, gray)
     if len(floors) == 1:
         walls, openings, rooms = _detect(gray, mask, t, px_per_m, labels.names)

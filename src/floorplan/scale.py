@@ -30,10 +30,36 @@ def _ray(mask: np.ndarray, x: int, y: int, dx: int, dy: int) -> int | None:
             return d
 
 
-def estimate_scale(mask: np.ndarray, lengths: list[tuple[float, Word]], t: float) -> float:
-    """Pixels per metre from metre labels, given the mask and its typical wall thickness t in px."""
+def _pair_candidates(mask: np.ndarray, pairs: list[tuple[float, float, Word]], lo: float, hi: float) -> list[float]:
+    """Scales from room sizes written in the room, measured across and along through the label.
+
+    The first number is usually across (left-right). When both directions agree, in that order or the other,
+    both count. Otherwise a ray may have left through a door, so each direction that found walls on both
+    sides counts on its own, in the stated order, like any single label.
+    """
+    out = []
+    for a, b, word in pairs:
+        x, y = (int(round(c)) for c in word.center)
+        if not (0 <= x < mask.shape[1] and 0 <= y < mask.shape[0]) or mask[y, x] or a <= 0 or b <= 0:
+            continue
+        l, r, u, d = (_ray(mask, x, y, dx, dy) for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)))
+        across = l + r - 1 if l is not None and r is not None else None
+        along = u + d - 1 if u is not None and d is not None else None
+        if across is not None and along is not None:
+            agreed = [(across / p, along / q) for p, q in ((a, b), (b, a))
+                      if abs(across / p - along / q) <= AGREEMENT * min(across / p, along / q)]
+            if agreed:
+                out += [c for c in agreed[0] if lo <= c <= hi]
+                continue
+        out += [c for c in (across and across / a, along and along / b) if c and lo <= c <= hi]
+    return out
+
+
+def estimate_scale(mask: np.ndarray, lengths: list[tuple[float, Word]], t: float,
+                   pairs: list[tuple[float, float, Word]] = ()) -> float:
+    """Pixels per metre from metre labels and room sizes, given the mask and its typical wall thickness t in px."""
     lo, hi = t / WALL_M[1], t / WALL_M[0]
-    candidates = []
+    candidates = _pair_candidates(mask, list(pairs), lo, hi)
     for value, word in lengths:
         if value <= 0:
             continue

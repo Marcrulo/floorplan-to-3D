@@ -96,12 +96,18 @@ Outcome (2026-12-11): partly done, and the real blocker is elsewhere.
   normalised (`500 CM` ≈ 787 px). Supporting this style means detecting thin-line walls, a step of its own.
   Don't do it by lowering `wall_mask`'s threshold (see the rules below).
 
-### 4. Room labels that give both sides ("3,23 m x 4,10 m")
+### 4. Room labels that give both sides ("3,23 m x 4,10 m") — done
 
 Some home.dk plans label each room once in its middle with width × depth, not along the walls.
 `home-c6ab70e2` converts, but at 127.5 px/m where the labels say about 133.4 (4% small). Parse the pair
 together and measure the room across and along, trying both orders. In the plans seen, the first number is
 across (left–right), the second along (top–bottom). Expected: a tight group at 133.
+
+Outcome (2026-12-11): home-c6ab70e2 now gets 133.5 px/m (was 127.5). A pair is read from one word or a run of
+words on one line (`323mx410m`, `6,20mx` `2,34m`, `11,38` `m` `x` `3,82` `m`) and measured through its centre,
+left–right and top–bottom. When both directions agree (stated order, else swapped), both count. Otherwise each
+direction that found walls on both sides counts on its own in the stated order. That fallback matters for Thomas
+Nielsen, whose room sizes mostly see out through a door top–bottom: 118.4 px/m, as before.
 
 ### 5. Wardrobe sliding door drawn slanted (Fortvej)
 

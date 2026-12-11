@@ -75,3 +75,18 @@ def test_grey_label_strokes_are_kept_as_text():  # Marcus Bolig: tiny labels blu
     cv2.putText(gray, "444", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 180, 2)
     clean = _text_only(gray, np.zeros(gray.shape, bool))
     assert np.count_nonzero(clean == 0) >= 0.8 * np.count_nonzero(gray == 180)
+
+
+def test_room_size_pairs():  # home.dk writes each room's size once, in its middle: "3,91 m x 4,09 m"
+    W = lambda t, x, w=60: Word(t, (x, 100, w, 20), 95)  # noqa: E731
+    cases = [
+        ([W("3,91m", 100), W("x", 171, 8), W("4,09m", 189)], (3.91, 4.09)),
+        ([W("323mx410m", 100, 150)], (3.23, 4.10)),  # one word, commas lost
+        ([W("6,20mx", 100, 70), W("2,34m", 180)], (6.20, 2.34)),
+        ([W("11,38", 100, 48), W("m", 156, 12), W("x", 180, 8), W("3,82", 199, 41), W("m", 249, 12)], (11.38, 3.82)),
+        ([W("343mx305m", 100, 150), W("3,43", 100, 43)], (3.43, 3.05)),  # a second, overlapping reading
+    ]
+    for words, pair in cases:
+        lab = parse_labels(words)
+        assert [(a, b) for a, b, _ in lab.pairs] == [pair], words
+        assert lab.lengths == [], words
