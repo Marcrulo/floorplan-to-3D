@@ -1,0 +1,27 @@
+{
+  "door": {
+    "catalogId": "eTeks#door", "name": "Door", "file": "door",
+    "width": 91.44, "depth": 14.605, "height": 208.28, "elevation": 0.0,
+    "wallThickness": 0.5135228, "wallDistance": 0.0684697,
+    "sashes": [{"xAxis": "0.054680664", "yAxis": "0.5819925", "width": "0.89129484", "startAngle": "0.0", "endAngle": "-1.5707964"}]
+  },
+  "front_door": {
+    "catalogId": "eTeks#frontDoor", "name": "Front door", "file": "frontDoor",
+    "width": 101.5, "depth": 23.0, "height": 208.5, "elevation": 0.0,
+    "wallThickness": 0.7826087, "wallDistance": 0.0,
+    "sashes": [{"xAxis": "0.049261082", "yAxis": "0.7826087", "width": "0.9014778", "startAngle": "0.0", "endAngle": "-1.5707964"}]
+  },
+  "double_door": {
+    "catalogId": "eTeks#doubleFrenchWindow126x200", "name": "Double French window", "file": "doubleFrenchWindow126x200",
+    "width": 132.08, "depth": 34.29, "height": 209.868, "elevation": 10.795,
+    "wallThickness": 0.7290755, "wallDistance": 0.0,
+    "sashes": [{"xAxis": "0.015142337", "yAxis": "0.7290755", "width": "0.48076922", "startAngle": "0.0", "endAngle": "-1.5707964"},
+               {"xAxis": "0.984252", "yAxis": "0.7290755", "width": "0.48076922", "startAngle": "3.1415927", "endAngle": "4.712389"}]
+  },
+  "window": {
+    "catalogId": "eTeks#window85x123", "name": "Small window", "file": "window85x123",
+    "width": 91.44, "depth": 34.29, "height": 133.985, "elevation": 86.995,
+    "wallThickness": 0.7290755, "wallDistance": 0.0,
+    "sashes": [{"xAxis": "0.021872265", "yAxis": "0.7290755", "width": "0.9405074", "startAngle": "0.0", "endAngle": "-1.5707964"}]
+  }
+}

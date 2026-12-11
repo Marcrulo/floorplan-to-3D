@@ -1,0 +1,4 @@
+The .obj models and .png icons in this directory come from the default furniture
+catalogue of Sweet Home 3D (https://www.sweethome3d.com), (c) eTeks / Space Mushrooms,
+distributed under the GNU GPL / CC-BY licence, as stated in the catalogue.
+They were extracted with tools/extract_sh3d_assets.py from Sweet Home 3D 7.5.
