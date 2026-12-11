@@ -53,7 +53,10 @@ def estimate_scale(mask: np.ndarray, lengths: list[tuple[float, Word]], t: float
         if lo <= c <= hi:
             candidates.append(c)
     if candidates:
-        m = statistics.median(candidates)
+        # The largest group that agrees, not the median: wrong spans can outnumber the right ones and pull
+        # the median between groups. Ties go to the candidate nearer the median.
+        med = statistics.median(candidates)
+        m = max(candidates, key=lambda c: (sum(abs(o - c) <= AGREEMENT * c for o in candidates), -abs(c - med)))
         kept = [c for c in candidates if abs(c - m) <= AGREEMENT * m]
         if len(kept) >= 2:
             return float(sum(kept) / len(kept))

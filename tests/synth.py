@@ -22,6 +22,10 @@ class SynthPlan:
     labels: list[tuple[Pt, str]]
     px_per_m: float
     thickness_m: float = 0.15
+    # "classic": black walls, quarter-circle door swings, windows as three thin lines.
+    # "leaf": red walls, doors as a 45-degree leaf with a thin grey arc, windows as a grey band with thin
+    # grey frame lines (home.dk's plans).
+    style: str = "classic"
 
 
 def _origin(plan: SynthPlan) -> Pt:
@@ -59,8 +63,37 @@ def _arc(img: np.ndarray, c: Pt, r: float, u: Pt, n: Pt) -> None:
     cv2.line(img, (round(c[0]), round(c[1])), (round(end[0]), round(end[1])), (0, 0, 0), 1)
 
 
+LEAF_GREY = (130, 130, 130)
+LEAF_DARK = (45, 45, 45)
+RED = (0, 0, 255)
+
+
+def _leaf_door(img: np.ndarray, h: Pt, L: float, u: Pt, n: Pt, ppm: float) -> None:
+    """A door leaf opened 45 degrees from hinge h, and the thin arc from the far jamb to the leaf tip."""
+    th = np.linspace(0, math.pi / 4, 40)
+    pts = [(h[0] + L * (math.cos(a) * u[0] + math.sin(a) * n[0]), h[1] + L * (math.cos(a) * u[1] + math.sin(a) * n[1]))
+           for a in th]
+    cv2.polylines(img, [np.round(np.array(pts)).astype(np.int32)], False, LEAF_GREY, 1, cv2.LINE_AA)
+    tip = pts[-1]
+    cv2.line(img, (round(h[0]), round(h[1])), (round(tip[0]), round(tip[1])), LEAF_DARK, max(2, round(0.05 * ppm)))
+
+
+def _band_window(img: np.ndarray, pa: Pt, pb: Pt, t: float) -> None:
+    """Grey band over the outer half of the wall, thin grey frame lines over the inner half."""
+    L = math.dist(pa, pb)
+    u = ((pb[0] - pa[0]) / L, (pb[1] - pa[1]) / L)
+    n = (-u[1], u[0])
+    mid_a, mid_b = (pa[0] - n[0] * t / 4, pa[1] - n[1] * t / 4), (pb[0] - n[0] * t / 4, pb[1] - n[1] * t / 4)
+    cv2.fillConvexPoly(img, _rect(mid_a, mid_b, t / 4, 0), LEAF_GREY)
+    for off in (t / 4, t / 2 - 1):
+        p0 = (pa[0] + n[0] * off, pa[1] + n[1] * off)
+        p1 = (pb[0] + n[0] * off, pb[1] + n[1] * off)
+        cv2.line(img, (round(p0[0]), round(p0[1])), (round(p1[0]), round(p1[1])), LEAF_GREY, 1)
+
+
 def render(plan: SynthPlan, margin_m: float = 1.0) -> np.ndarray:
     ppm = plan.px_per_m
+    leaf = plan.style == "leaf"
     pts = [p for w in plan.walls for p in w]
     w_m = max(p[0] for p in pts) - min(p[0] for p in pts) + 2 * margin_m
     h_m = max(p[1] for p in pts) - min(p[1] for p in pts) + 2 * margin_m
@@ -69,13 +102,16 @@ def render(plan: SynthPlan, margin_m: float = 1.0) -> np.ndarray:
     P = lambda p: to_px(plan, p, margin_m)  # noqa: E731
 
     for a, b in plan.walls:
-        cv2.fillConvexPoly(img, _rect(P(a), P(b), t / 2, t / 2), (0, 0, 0))
+        cv2.fillConvexPoly(img, _rect(P(a), P(b), t / 2, t / 2), RED if leaf else (0, 0, 0))
 
     for a, b in [(d[0], d[1]) for d in plan.doors] + plan.windows:
         cv2.fillConvexPoly(img, _rect(P(a), P(b), t / 2 + 1, 0), (255, 255, 255))
 
     for a, b in plan.windows:
         pa, pb = P(a), P(b)
+        if leaf:
+            _band_window(img, pa, pb, t)
+            continue
         L = math.dist(pa, pb)
         u = ((pb[0] - pa[0]) / L, (pb[1] - pa[1]) / L)
         n = (-u[1], u[0])
@@ -89,7 +125,9 @@ def render(plan: SynthPlan, margin_m: float = 1.0) -> np.ndarray:
         L = math.dist(pa, pb)
         u = ((pb[0] - pa[0]) / L, (pb[1] - pa[1]) / L)
         n = (-u[1], u[0])
-        if kind == "single":
+        if leaf:
+            _leaf_door(img, pa, L, u, n, ppm)
+        elif kind == "single":
             _arc(img, pa, L, u, n)
         else:
             _arc(img, pa, L / 2, u, n)

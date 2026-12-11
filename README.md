@@ -53,10 +53,12 @@ centimetres under *Preferences → Unit*.
 
 ## What it reads from the image
 
-- **Walls:** the thick black lines, including slanted ones, each with its own thickness.
-- **Doors:** quarter-circle swings. Single and double doors are detected, and a door in an outside wall
-  becomes a front door.
-- **Windows:** thin parallel lines inside a wall.
+- **Walls:** the thick black lines, including slanted ones, each with its own thickness. Plans drawn in a
+  strong colour, such as home.dk's red walls, work too.
+- **Doors:** quarter-circle swings, or a door leaf drawn half open with a short arc (home.dk). Single and
+  double doors are detected, and a door in an outside wall becomes a front door.
+- **Windows:** thin parallel lines or a grey band inside an outside wall, also when a door sits right beside
+  the window with no wall between them.
 - **Scale:** worked out from the metre labels on the plan (e.g. `7,79`). If they can't be read, the tool
   stops and asks for `--scale`.
 - **Wall height:** taken from an `H : 2,30` label, else 2.50 m.
@@ -77,7 +79,8 @@ build on it.
 
 ## Limitations
 
-- Works best on the common Danish listing style: solid black walls and standard door and window symbols.
+- Works best on the common Danish listing styles: solid black or red walls and the usual door and window
+  symbols.
 - Handles one floor per image. Stairs, the terrace, kitchen and bathroom fittings, and furniture are not converted.
 - Door swing direction is not detected.
 - Rooms without a readable name label are left out.

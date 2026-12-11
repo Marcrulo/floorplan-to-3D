@@ -39,3 +39,14 @@ def test_scale_ignores_spans_that_imply_impossible_wall_thickness():
     bad = [(v, word_at(BOX_PLAN, (1.7, 3.6), "x")) for v in (0.80, 0.85, 0.90)]  # 3.35 m span read as < 1 m
     s = estimate_scale(mask, good + bad, t)
     assert abs(s - 100) / 100 < 0.03, s
+
+
+def test_scale_takes_the_largest_agreeing_group_not_the_median():
+    # Two labels agree on 100 px/m; two plausible but wrong spans (130, 140) put the median at 115, where
+    # nothing agrees.
+    mask, t = wall_mask(cv2.cvtColor(render(BOX_PLAN), cv2.COLOR_BGR2GRAY))
+    good = [(3.35, word_at(BOX_PLAN, (1.7, 3.6), "3,35")), (3.85, word_at(BOX_PLAN, (0.45, 3.3), "3,85"))]
+    span = 3.35 * 100  # what the first label's position measures
+    bad = [(span / 130, word_at(BOX_PLAN, (1.7, 3.6), "x")), (span / 140, word_at(BOX_PLAN, (1.7, 3.6), "y"))]
+    s = estimate_scale(mask, good + bad, t)
+    assert abs(s - 100) / 100 < 0.03, s

@@ -1,6 +1,8 @@
 """Image loading and wall-pixel detection."""
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 from skimage.morphology import skeletonize
@@ -75,5 +77,10 @@ def normalize_resolution(gray: np.ndarray) -> tuple[np.ndarray, float]:
     factor = TARGET_WALL_PX / outer
     if abs(factor - 1) <= 0.1:
         return gray, 1.0
+    if factor < 1:
+        # Averaging would fade 1-2 px lines (door arcs, window frames) towards white; spreading the dark
+        # pixels over the area that becomes one output pixel keeps them as dark as in the original.
+        k = math.ceil(1 / factor)
+        gray = cv2.erode(gray, np.ones((k, k), np.uint8))
     interp = cv2.INTER_AREA if factor < 1 else cv2.INTER_CUBIC
     return cv2.resize(gray, None, fx=factor, fy=factor, interpolation=interp), factor

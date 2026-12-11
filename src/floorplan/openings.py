@@ -2,18 +2,27 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
 
+from floorplan.image import DARK
 from floorplan.model import Opening, Pt, Wall
 
-MIN_W, MAX_W = 0.5, 2.6  # metres
-WINDOW_ALIGN_DEG = 20.0  # windows sit in straight walls: both wall ends point at the gap
-# Doors have no direction rule: they can hinge at a wall end that turns a corner; the arc symbol,
+MIN_W, MAX_DOOR_W, MAX_WINDOW_W = 0.5, 2.6, 3.6  # metres; patio windows are wider than any door
+MIN_WINDOW_W = 0.3  # metres; a window sharing its gap with a door
+DOUBLE_DOOR_MIN_W = 1.2  # metres
+GLAZING_MIN_PX = 3  # ink pixels across the wall band where a window is drawn: three thin lines, or a band
+WINDOW_ALIGN_DEG = 20.0  # windows sit in straight walls: on both sides a wall points at the gap
+# Quarter-circle doors have no direction rule: they can hinge at a wall end that turns a corner; the arc symbol,
 # the anchor distance and the clear-gap check are what qualify them.
 ARC_MIN_DEG = 60.0
+# home.dk draws a door as its leaf opened part-way (about 45 degrees) with a short arc from the far jamb to the
+# leaf's tip: too little arc on its own, so the straight leaf is the evidence, with some arc beside it (a door
+# in a corner has most of its arc hidden against the next wall).
+LEAF_DEG = (30, 75)
+LEAF_ARC_MIN_DEG = 15.0
 INK = 160
 ANCHOR_FACTOR = 1.5  # max distance (in wall thicknesses) from anchoring node to the opening edge
 
@@ -23,6 +32,7 @@ class _Node:
     pos: Pt
     walls: list[tuple[str, str]]  # (wall id, "start" | "end")
     out: Pt | None = None  # free ends: unit direction pointing out of the wall
+    dirs: list[Pt] = field(default_factory=list)  # every wall here: unit direction pointing out of it
 
 
 @dataclass
@@ -47,10 +57,35 @@ def _nodes(walls: list[Wall]) -> dict[tuple[float, float], _Node]:
             n.walls.append((w.id, side))
             L = math.dist(p, o) or 1.0
             n.out = ((p[0] - o[0]) / L, (p[1] - o[1]) / L)
+            n.dirs.append(n.out)
     for n in nodes.values():
         if len(n.walls) != 1:
             n.out = None
     return nodes
+
+
+def _side_pairs(mask: np.ndarray, nodes: dict[tuple[float, float], _Node], t: float,
+                reach: float) -> list[tuple[_Node, _Node]]:
+    """A gap can end at the side of another wall (a door into a corner), where no wall ends: pair each free end
+    with a point inside the first wall straight ahead of it."""
+    pairs = []
+    for n in nodes.values():
+        if n.out is None:
+            continue
+        left, d, hit = False, 1, None
+        while d <= reach and hit is None:
+            p = (n.pos[0] + n.out[0] * d, n.pos[1] + n.out[1] * d)
+            if not _inside(mask, *p):
+                left = True
+            elif left:
+                hit = p
+            d += 1
+        if hit is None:
+            continue
+        far = (hit[0] + n.out[0] * t / 2, hit[1] + n.out[1] * t / 2)
+        if all(math.dist(far, m.pos) > t for m in nodes.values()):  # else an ordinary pair covers it
+            pairs.append((n, _Node(far, [], None, [(-n.out[0], -n.out[1])])))
+    return pairs
 
 
 def _inside(img: np.ndarray, x: float, y: float) -> bool:
@@ -100,23 +135,80 @@ def _best_arc(thin: np.ndarray, h: Pt, r0: float, u: Pt, n: Pt, t: float) -> flo
     return best
 
 
-def _window_lines(ink: np.ndarray, fa: Pt, fb: Pt, t: float) -> int:
-    """Number of distinct thin lines running along the gap inside the wall band."""
+def _leaf(thin: np.ndarray, h: Pt, L: float, u: Pt, n: Pt, t: float) -> float | None:
+    """Angle (degrees from u towards n) of a straight door leaf of length ~L drawn from hinge h, or None."""
+    best = None
+    for k in np.linspace(-t / 2, t / 2, 5):
+        hk = (h[0] + n[0] * k, h[1] + n[1] * k)
+        for deg in range(LEAF_DEG[0], LEAF_DEG[1] + 1, 3):
+            a = math.radians(deg)
+            d = (math.cos(a) * u[0] + math.sin(a) * n[0], math.cos(a) * u[1] + math.sin(a) * n[1])
+            rs = np.linspace(0.4 * L, 0.95 * L, 20)
+            if all(_inside(thin, hk[0] + d[0] * r, hk[1] + d[1] * r) for r in rs):
+                if best is None or abs(deg - 45) < abs(best - 45):
+                    best = deg
+    return best
+
+
+def _window_glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> bool:
+    """Whether the gap is drawn as glazing: ink running its whole length inside the wall band, as two or more
+    thin lines (black plans) or as a band (home.dk draws a grey band over half the wall). A band as dark as the
+    walls is a thin wall piece, not glazing."""
     L = math.dist(fa, fb)
     u = ((fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L)
     n = (-u[1], u[0])
     ss = np.linspace(0.1, 0.9, max(10, int(0.8 * L)))
-    lines, prev = 0, False
+    lines, run, widest, prev = 0, 0, 0, False
     for k in np.arange(-t / 2 - 2, t / 2 + 2.5, 1.0):
-        cov = np.mean([_inside(ink, fa[0] + u[0] * s * L + n[0] * k, fa[1] + u[1] * s * L + n[1] * k) for s in ss])
-        on = cov >= 0.6
+        pts = [(fa[0] + u[0] * s * L + n[0] * k, fa[1] + u[1] * s * L + n[1] * k) for s in ss]
+        on = np.mean([_inside(ink, *q) for q in pts]) >= 0.6
         if on and not prev:
             lines += 1
+        run = run + 1 if on and np.mean([_inside(solid, *q) for q in pts]) < 0.6 else 0
+        widest = max(widest, run)
         prev = on
-    return lines
+    return lines >= 2 or widest >= max(3, 0.25 * t)
 
 
-def _classify(thin: np.ndarray, ink: np.ndarray, fa: Pt, fb: Pt, t: float, window_ok: bool) -> tuple[str, float] | None:
+def _glazed_split(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float,
+                  px_per_m: float) -> tuple[float, bool] | None:
+    """Where glazing that starts at one end of the gap stops, when the rest is clear and wide enough for a door:
+    (fraction of the gap from fa, whether the glazing is on fa's side). Some plans draw a door right beside a
+    window with no wall between them, so the two share one gap."""
+    L = math.dist(fa, fb)
+    u = ((fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L)
+    n = (-u[1], u[0])
+    ss = np.linspace(0, 1, max(10, int(L)))
+    ks = np.arange(-t / 2 + 1, t / 2, 1.0)  # strictly inside the wall: counters often touch its face
+
+    def glazed_at(s: float) -> bool:
+        pts = [(fa[0] + u[0] * s * L + n[0] * k, fa[1] + u[1] * s * L + n[1] * k) for k in ks]
+        return (sum(_inside(ink, *q) for q in pts) >= GLAZING_MIN_PX
+                and sum(_inside(solid, *q) for q in pts) < 0.25 * t)  # else a thin wall piece
+
+    glazed = np.array([glazed_at(s) for s in ss])
+    for prof, from_a in ((glazed, True), (glazed[::-1], False)):
+        end, misses = 0, 0
+        for i, g in enumerate(prof):  # the glazed run from this end, bridging short breaks (mullions, noise)
+            if g:
+                end, misses = i + 1, 0
+            else:
+                misses += 1
+                if misses > 3:
+                    break
+        frac = end / len(prof)
+        hinge = math.ceil(1.5 * t / L * len(prof))  # a door leaf crosses the wall band at its hinge
+        rest = prof[end:len(prof) - hinge]
+        if (frac * L >= MIN_WINDOW_W * px_per_m and (1 - frac) * L >= MIN_W * px_per_m
+                and rest.size and rest.mean() < 0.1):
+            return (frac if from_a else 1 - frac), from_a
+    return None
+
+
+def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float, window_ok: bool,
+              door_ok: bool, leaf_ok: bool = True) -> tuple[str, float] | None:
+    if not door_ok:
+        return ("window", 0.5) if window_ok and _window_glazing(ink, solid, fa, fb, t) else None
     L = math.dist(fa, fb)
     u = ((fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L)
     best: tuple[str, float] | None = None
@@ -126,12 +218,14 @@ def _classify(thin: np.ndarray, ink: np.ndarray, fa: Pt, fb: Pt, t: float, windo
             run = _best_arc(thin, h, L, uu, n, t)
             if run >= ARC_MIN_DEG and (best is None or run / 90 > best[1]):
                 best = ("door", run / 90)
+            elif best is None and leaf_ok and run >= LEAF_ARC_MIN_DEG and _leaf(thin, h, L, uu, n, t) is not None:
+                best = ("door", 0.6)
         if best is None:
             ra = _best_arc(thin, fa, L / 2, u, n, t)
             rb = _best_arc(thin, fb, L / 2, (-u[0], -u[1]), n, t)
             if min(ra, rb) >= ARC_MIN_DEG:
                 best = ("double_door", min(ra, rb) / 90)
-    if best is None and window_ok and _window_lines(ink, fa, fb, t) >= 2:
+    if best is None and window_ok and _window_glazing(ink, solid, fa, fb, t):
         best = ("window", 0.5)
     return best
 
@@ -141,32 +235,56 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
     t = thickness
     near_wall = cv2.dilate(mask.astype(np.uint8), np.ones((int(t // 2) * 2 + 5,) * 2, np.uint8)).astype(bool)
     ink = (gray < INK) & ~mask
-    thin = cv2.dilate((ink & ~near_wall).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    solid = (gray < DARK) & ~mask  # as dark as walls, but too thin to be in the mask
+    # Door symbols are strokes: drop filled shapes (counters, appliances), where any line or arc would fit.
+    k = max(7, round(0.6 * t))  # leaves are drawn up to ~0.4 t thick; counters are much wider
+    filled = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(bool)
+    thin = cv2.dilate((ink & ~filled & ~near_wall).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
     nodes = _nodes(walls)
     keys = list(nodes)
 
+    pairs = [(nodes[keys[i]], nodes[keys[j]]) for i in range(len(keys)) for j in range(i + 1, len(keys))]
+    pairs += _side_pairs(mask, nodes, t, MAX_WINDOW_W * px_per_m + 2 * t)
+
     cands: list[_Cand] = []
-    for i in range(len(keys)):
-        for j in range(i + 1, len(keys)):
-            na, nb = nodes[keys[i]], nodes[keys[j]]
-            a, b = na.pos, nb.pos
-            d = math.dist(a, b)
-            if not (MIN_W * px_per_m - 2 * t <= d <= MAX_W * px_per_m + 2 * t) or (na.out is None and nb.out is None):
-                continue
-            u = ((b[0] - a[0]) / d, (b[1] - a[1]) / d)
-            fa, fb = _exit(mask, a, b), _exit(mask, b, a)
-            # The anchoring wall points must sit at the opening, not further along a wall.
-            if fa is None or fb is None or math.dist(a, fa) > ANCHOR_FACTOR * t or math.dist(b, fb) > ANCHOR_FACTOR * t:
-                continue
-            L = math.dist(fa, fb)
-            if not (MIN_W * px_per_m <= L <= MAX_W * px_per_m) or _wall_fraction(mask, fa, fb) > 0.1:
-                continue
-            cos_w = math.cos(math.radians(WINDOW_ALIGN_DEG))
-            window_ok = (na.out is not None and nb.out is not None
-                         and na.out[0] * u[0] + na.out[1] * u[1] >= cos_w and -(nb.out[0] * u[0] + nb.out[1] * u[1]) >= cos_w)
-            c = _classify(thin, ink, fa, fb, t, window_ok)
+    for na, nb in pairs:
+        a, b = na.pos, nb.pos
+        d = math.dist(a, b)
+        if not (MIN_W * px_per_m - 2 * t <= d <= MAX_WINDOW_W * px_per_m + 2 * t) or (na.out is None and nb.out is None):
+            continue
+        u = ((b[0] - a[0]) / d, (b[1] - a[1]) / d)
+        fa, fb = _exit(mask, a, b), _exit(mask, b, a)
+        # The anchoring wall points must sit at the opening, not further along a wall.
+        if fa is None or fb is None or math.dist(a, fa) > ANCHOR_FACTOR * t or math.dist(b, fb) > ANCHOR_FACTOR * t:
+            continue
+        L = math.dist(fa, fb)
+        if not (MIN_W * px_per_m <= L <= MAX_WINDOW_W * px_per_m) or _wall_fraction(mask, fa, fb) > 0.1:
+            continue
+        cos_w = math.cos(math.radians(WINDOW_ALIGN_DEG))
+        # A window can start right where an inner wall meets the outer one: then the wall continuing
+        # the outer wall, not a free end, is the one that points at the gap.
+        window_ok = (any(o[0] * u[0] + o[1] * u[1] >= cos_w for o in na.dirs)
+                     and any(-(o[0] * u[0] + o[1] * u[1]) >= cos_w for o in nb.dirs))
+        split = _glazed_split(ink, solid, fa, fb, t, px_per_m) if window_ok else None
+        if split is not None:
+            frac, window_first = split
+            p = (fa[0] + (fb[0] - fa[0]) * frac, fa[1] + (fb[1] - fa[1]) * frac)
+            (wa, wfa, wfb, wb), (da, dfa, dfb, db) = (((a, fa, p, p), (p, p, fb, b)) if window_first
+                                                      else ((p, p, fb, b), (a, fa, p, p)))
+            cands.append(_Cand(wa, wb, wfa, wfb, "window", 0.5))
+            c = _classify(thin, ink, solid, dfa, dfb, t, False, True)
             if c:
-                cands.append(_Cand(a, b, fa, fb, c[0], c[1]))
+                cands.append(_Cand(da, db, dfa, dfb, c[0], c[1]))
+            continue
+        # The weaker leaf evidence only counts for a gap along a wall, or across the end of one where a wall
+        # turns a corner at the hinge: a gap slanting across a room can catch some other door's leaf.
+        sin_w = math.sin(math.radians(WINDOW_ALIGN_DEG))
+        leaf_ok = any(abs(o[0] * u[0] + o[1] * u[1]) >= cos_w or abs(o[0] * u[0] + o[1] * u[1]) <= sin_w
+                      for o in na.dirs + nb.dirs)
+        c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok)
+        if c:
+            cands.append(_Cand(a, b, fa, fb, c[0], c[1]))
 
     # Keep the best candidate where several describe the same opening.
     cands.sort(key=lambda c: (-c.score, math.dist(c.fa, c.fb)))
@@ -182,7 +300,9 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
     out_walls = list(walls)
     bridges: list[Wall] = []
     for i, c in enumerate(chosen):
-        th = [by_id[wid].thickness for n in (nodes[_key(c.a)], nodes[_key(c.b)]) if n.out is not None for wid, _ in n.walls]
+        # (a door beside a window ends at the point where the glazing stops, which is no wall's node)
+        ends = [nodes[_key(p)] for p in (c.a, c.b) if _key(p) in nodes]
+        th = [by_id[wid].thickness for n in ends if n.out is not None for wid, _ in n.walls]
         bridges.append(Wall(f"b{i}", c.a, c.b, float(np.mean(th)) if th else t))
     out_walls = _relink(out_walls + bridges)
 
@@ -207,7 +327,12 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
                 ext = True
             elif not (0 <= y < lab.shape[0] and 0 <= x < lab.shape[1]):
                 ext = True
-        openings.append(Opening(f"o{i}", c.kind, f"b{i}", mid, L, math.atan2(u[1], u[0]), ext))
+        kind = c.kind
+        if kind == "window" and not ext:
+            # Lines across an inner doorway (thresholds) or a counter's edge read as glazing; inside the home
+            # such an opening is a door.
+            kind = "double_door" if L >= DOUBLE_DOOR_MIN_W * px_per_m else "door"
+        openings.append(Opening(f"o{i}", kind, f"b{i}", mid, L, math.atan2(u[1], u[0]), ext))
     return out_walls, openings
 
 

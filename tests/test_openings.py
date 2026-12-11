@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import cv2
 
-from floorplan.image import load_gray, wall_mask
+from floorplan.image import load_gray, normalize_resolution, wall_mask
 from floorplan.openings import detect_openings
 from floorplan.walls import vectorize_walls
 from synth import BOX_PLAN, render
@@ -13,6 +13,34 @@ def _detect(plan):
     g = cv2.cvtColor(render(plan), cv2.COLOR_BGR2GRAY)
     mask, t = wall_mask(g)
     return detect_openings(g, mask, vectorize_walls(mask, t), t, plan.px_per_m)
+
+
+def _detect_image(plan, tmp_path):
+    """Through the image path the pipeline uses: file, colour handling, resolution normalisation."""
+    p = tmp_path / "plan.png"
+    cv2.imwrite(str(p), render(plan))
+    g, factor = normalize_resolution(load_gray(str(p)))
+    mask, t = wall_mask(g)
+    ppm = plan.px_per_m * factor
+    return (*detect_openings(g, mask, vectorize_walls(mask, t), t, ppm), ppm)
+
+
+LEAF_PLAN = replace(BOX_PLAN, style="leaf", px_per_m=170,
+                    doors=[((3.5, 1.0), (3.5, 1.9), "single"), ((0, 1.2), (0, 2.1), "single")])
+
+
+def test_leaf_style_doors_and_band_windows(tmp_path):
+    _, ops, _ = _detect_image(LEAF_PLAN, tmp_path)
+    assert sorted(o.kind for o in ops) == ["door", "door", "window"]
+    assert sorted(o.exterior for o in ops if o.kind == "door") == [False, True]
+
+
+def test_wide_window(tmp_path):
+    plan = replace(BOX_PLAN, doors=[], labels=[], windows=[((1.0, 4.0), (4.2, 4.0))],
+                   walls=BOX_PLAN.walls[:3] + [((0, 4), (0, 0)), ((5.0, 0), (5.0, 4))])
+    _, ops = _detect(plan)
+    assert [o.kind for o in ops] == ["window"]
+    assert abs(ops[0].width / 100 - 3.2) < 0.1
 
 
 def test_box_plan_openings():
@@ -61,3 +89,31 @@ def test_reference_bridges_only_span_their_opening():
         b = by[o.wall_id]
         length = ((b.end[0] - b.start[0]) ** 2 + (b.end[1] - b.start[1]) ** 2) ** 0.5
         assert length <= o.width + 3 * t, (o, b)
+
+
+@pytest.mark.parametrize("style", ["classic", "leaf"])
+def test_door_right_beside_window_in_one_gap(tmp_path, style):
+    # No wall between the window (1.0-2.2 m) and the door (2.2-3.1 m) in the bottom wall.
+    plan = replace(BOX_PLAN, style=style, labels=[], windows=[((1.0, 4.0), (2.2, 4.0))],
+                   doors=[((3.1, 4.0), (2.2, 4.0), "single")])
+    _, ops, ppm = _detect_image(plan, tmp_path)
+    by = sorted((o.kind, round(o.width / ppm, 1)) for o in ops)
+    assert by == [("door", 0.9), ("window", 1.2)]
+
+
+@pytest.mark.parametrize("style", ["classic", "leaf"])
+def test_door_ending_at_the_side_of_another_wall(tmp_path, style):
+    # The inner wall stops 1 m short of the bottom wall; the door fills that gap, so its far jamb is the
+    # bottom wall's side, where no wall ends.
+    plan = replace(BOX_PLAN, style=style, labels=[], windows=[],
+                   walls=BOX_PLAN.walls[:4] + [((3.5, 0), (3.5, 3.0))],
+                   doors=[((3.5, 3.0), (3.5, 3.925), "single")])
+    _, ops, ppm = _detect_image(plan, tmp_path)
+    assert [(o.kind, round(o.width / ppm, 1)) for o in ops] == [("door", 0.9)]
+
+
+def test_glazing_lines_in_an_inner_wall_make_a_door():
+    # Threshold lines drawn across an inner doorway look like a window's lines; inside the home it is a door.
+    plan = replace(BOX_PLAN, doors=[], labels=[], windows=[((3.5, 1.0), (3.5, 1.9)), ((1.0, 4.0), (2.2, 4.0))])
+    _, ops = _detect(plan)
+    assert sorted((o.kind, o.exterior) for o in ops) == [("door", False), ("window", True)]
