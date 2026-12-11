@@ -10,8 +10,9 @@ import numpy as np
 from floorplan.model import Opening, Pt, Wall
 
 MIN_W, MAX_W = 0.5, 2.6  # metres
-ALIGN_DEG = 35.0  # a free wall end must point roughly at the gap
-WINDOW_ALIGN_DEG = 20.0
+WINDOW_ALIGN_DEG = 20.0  # windows sit in straight walls: both wall ends point at the gap
+# Doors have no direction rule: they can hinge at a wall end that turns a corner; the arc symbol,
+# the anchor distance and the clear-gap check are what qualify them.
 ARC_MIN_DEG = 60.0
 INK = 160
 ANCHOR_FACTOR = 1.5  # max distance (in wall thicknesses) from anchoring node to the opening edge
@@ -153,11 +154,6 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
             if not (MIN_W * px_per_m - 2 * t <= d <= MAX_W * px_per_m + 2 * t) or (na.out is None and nb.out is None):
                 continue
             u = ((b[0] - a[0]) / d, (b[1] - a[1]) / d)
-            cos_al = math.cos(math.radians(ALIGN_DEG))
-            if na.out is not None and na.out[0] * u[0] + na.out[1] * u[1] < cos_al:
-                continue
-            if nb.out is not None and -(nb.out[0] * u[0] + nb.out[1] * u[1]) < cos_al:
-                continue
             fa, fb = _exit(mask, a, b), _exit(mask, b, a)
             # The anchoring wall points must sit at the opening, not further along a wall.
             if fa is None or fb is None or math.dist(a, fa) > ANCHOR_FACTOR * t or math.dist(b, fb) > ANCHOR_FACTOR * t:

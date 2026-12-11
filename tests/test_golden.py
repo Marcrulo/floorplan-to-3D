@@ -15,3 +15,22 @@ def test_reference_plan(tmp_path):
     assert kinds.count("window") == 2 and kinds.count("double_door") == 1 and kinds.count("door") == 3
     assert len([o for o in plan.openings if o.kind == "door" and o.exterior]) == 1
     assert (tmp_path / "ref.json").exists()
+
+
+import cv2  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("factor", [0.75, 2.0])
+def test_reference_plan_at_other_resolutions(tmp_path, factor):
+    img = cv2.imread("tests/fixtures/edc_stueplan.png")
+    interp = cv2.INTER_AREA if factor < 1 else cv2.INTER_CUBIC
+    p = tmp_path / "scaled.png"
+    cv2.imwrite(str(p), cv2.resize(img, None, fx=factor, fy=factor, interpolation=interp))
+    plan = convert(str(p), str(tmp_path / "scaled.sh3d"))
+    xs = [c for w in plan.walls for c in (w.start[0], w.end[0])]
+    t = max(w.thickness for w in plan.walls)
+    assert abs((max(xs) - min(xs) - t) - 7.79) / 7.79 < 0.03
+    assert sorted(r.name for r in plan.rooms) == sorted(["Køkken/Stue", "Bad", "Entre"])
+    kinds = sorted(o.kind for o in plan.openings)
+    assert kinds.count("window") == 2 and kinds.count("double_door") == 1 and kinds.count("door") == 3

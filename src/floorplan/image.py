@@ -48,3 +48,23 @@ def wall_mask(gray: np.ndarray) -> tuple[np.ndarray, float]:
     # Walls are elongated; burners, arrows and other blobs are compact.
     keep[1:] = np.maximum(stats[1:, cv2.CC_STAT_WIDTH], stats[1:, cv2.CC_STAT_HEIGHT]) >= 3 * t
     return keep[lab], t
+
+
+TARGET_WALL_PX = 19.0  # outer-wall thickness of the reference plan, where all pixel constants were tuned
+
+
+def normalize_resolution(gray: np.ndarray) -> tuple[np.ndarray, float]:
+    """Resample so outer walls are ~TARGET_WALL_PX thick. Returns (image, factor applied)."""
+    dark = (gray < DARK).astype(np.uint8)
+    coarse = _open(dark, 3)
+    skel = skeletonize(coarse.astype(bool))
+    d = cv2.distanceTransform(coarse, cv2.DIST_L2, 5)[skel]
+    d = d[d >= 1.5]
+    if d.size == 0:
+        return gray, 1.0
+    outer = float(np.percentile(2 * d - 1, 90))  # outer walls are the thickest strokes on the plan
+    factor = TARGET_WALL_PX / outer
+    if abs(factor - 1) <= 0.1:
+        return gray, 1.0
+    interp = cv2.INTER_AREA if factor < 1 else cv2.INTER_CUBIC
+    return cv2.resize(gray, None, fx=factor, fy=factor, interpolation=interp), factor

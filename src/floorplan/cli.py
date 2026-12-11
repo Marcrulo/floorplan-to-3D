@@ -9,7 +9,7 @@ import cv2
 
 from floorplan.debug import draw_overlay
 from floorplan.export_sh3d import write_sh3d
-from floorplan.image import load_gray, wall_mask
+from floorplan.image import load_gray, normalize_resolution, wall_mask
 from floorplan.model import Plan
 from floorplan.ocr import parse_labels, read_words
 from floorplan.openings import detect_openings
@@ -23,10 +23,11 @@ DEFAULT_HEIGHT_M = 2.5
 def convert(image_path: str, out_path: str, scale: float | None = None, height: float | None = None,
             debug: bool = False) -> Plan:
     """Run the whole pipeline; writes out_path (.sh3d), its .json twin and optionally a -debug.png."""
-    gray = load_gray(image_path)
+    gray, factor = normalize_resolution(load_gray(image_path))
     mask, t = wall_mask(gray)
     labels = parse_labels(read_words(gray, mask))
-    px_per_m = scale if scale else estimate_scale(mask, labels.lengths)
+    # --scale is given in pixels of the original image
+    px_per_m = scale * factor if scale else estimate_scale(mask, labels.lengths)
     walls, openings = detect_openings(gray, mask, vectorize_walls(mask, t), t, px_per_m)
     rooms = detect_rooms(mask, walls, labels.names, px_per_m)
     wall_height = height or labels.height_m or DEFAULT_HEIGHT_M
