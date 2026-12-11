@@ -32,6 +32,7 @@ CM_RANGE = (50, 3000)
 H_INLINE_RE = re.compile(r"^H:(.+)$", re.IGNORECASE)  # "H:300", "H:2,57m"
 HEIGHT_WORDS = {"H", "LOFTSHØJDE"}  # a value right of one of these is the room height
 MIN_CONF = 30
+TEXT_INK = 200
 NAME_MIN_CONF = 60
 SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
 
@@ -65,7 +66,8 @@ def read_line(gray: np.ndarray, box: tuple[int, int, int, int]) -> str:
 
 def _text_only(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Black-on-white image with walls, long lines and non-text-sized blobs removed."""
-    ink = (gray < 160).astype(np.uint8)
+    # Small labels in a JPEG are grey and blurred (~100-190); a darker cut breaks their digits apart.
+    ink = (gray < TEXT_INK).astype(np.uint8)
     walls = cv2.dilate(mask.astype(np.uint8), np.ones((5, 5), np.uint8))
     hl = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, 60), np.uint8))
     vl = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((60, 1), np.uint8))

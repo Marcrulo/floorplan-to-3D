@@ -33,6 +33,7 @@ def test_reference_plan_at_other_resolutions(tmp_path, factor):
     xs = [c for w in plan.walls for c in (w.start[0], w.end[0])]
     t = max(w.thickness for w in plan.walls)
     assert abs((max(xs) - min(xs) - t) - 7.79) / 7.79 < 0.03
-    assert sorted(r.name for r in plan.rooms) == sorted(["Køkken/Stue", "Bad", "Entre"])
+    names = sorted(r.name for r in plan.rooms)  # the plan says "Entré"; OCR often drops the accent
+    assert names in (sorted(["Køkken/Stue", "Bad", "Entre"]), sorted(["Køkken/Stue", "Bad", "Entré"]))
     kinds = sorted(o.kind for o in plan.openings)
     assert kinds.count("window") == 2 and kinds.count("double_door") == 1 and kinds.count("door") == 3

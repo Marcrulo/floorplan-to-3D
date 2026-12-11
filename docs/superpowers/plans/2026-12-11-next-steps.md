@@ -77,11 +77,24 @@ Design (2026-12-11, after looking at the six multi-floor samples):
 - **Layout.** Floors stay where the image draws them, already side by side (the user's choice for listing links),
   so the `--debug` image still lines up. Each gets its title as a label under it, as `merge` does.
 
-### 3. Small, rotated cm labels (Marcus Bolig)
+### 3. Small, rotated cm labels (Marcus Bolig) — partly done
 
 `Marcus_Bolig-7a754336` is a low-resolution image (1080×1350) with labels like `350 CM`, many rotated 90°.
 OCR finds only 5 values. Try reading the image a second time rotated 90° for vertical labels (the OCR already
 merges two passes), and check whether the scale-up from normalising (2.7× here) blurs the text.
+
+Outcome (2026-12-11): partly done, and the real blocker is elsewhere.
+
+- The labels are about 5 px tall and grey after JPEG. The cleaned OCR pass cut ink at grey 160, which broke the
+  digits apart. At 200 (`TEXT_INK`) it reads 9 values instead of 1. No other sample plan got worse;
+  home-c6ab70e2 moved from 127.5 to 129.0 px/m (true ≈ 133) and M?glerhuset-9840f481 gained its bathroom.
+- A second pass on the image turned a quarter (vertical labels) was tried and dropped. It costs about 2 s more
+  on a large image (+40 % OCR time) and only moved scales by under 1 %.
+- Marcus Bolig still gets no scale, and more labels can't fix it: it draws **interior walls and windows as thin
+  lines** (≈ 8 px against 17 px outer walls), so the wall mask holds only the outer wall pieces and kitchen
+  appliances. Even with `--scale 57` it gives no doors, windows or rooms. The true scale is ≈ 155 px/m
+  normalised (`500 CM` ≈ 787 px). Supporting this style means detecting thin-line walls, a step of its own.
+  Don't do it by lowering `wall_mask`'s threshold (see the rules below).
 
 ### 4. Room labels that give both sides ("3,23 m x 4,10 m")
 

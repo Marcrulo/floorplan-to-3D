@@ -66,3 +66,12 @@ def test_metres_with_decimal_point():  # Mæglerhuset: "4.00 m" and "H: 2.70 m",
 def test_metres_whose_point_ocr_dropped():  # Mæglerhuset's "3.23 m" is often read as "323m"
     lab = parse_labels([_w("323m", 100, 100), _w("1001m", 300, 300), _w("H", 500, 500), _w("243m", 545, 500)])
     assert [v for v, _ in lab.lengths] == [3.23, 10.01] and lab.height_m == 2.43
+
+
+def test_grey_label_strokes_are_kept_as_text():  # Marcus Bolig: tiny labels blur to grey ~100-190 when scaled up
+    import numpy as np
+    from floorplan.ocr import _text_only
+    gray = np.full((60, 200), 255, np.uint8)
+    cv2.putText(gray, "444", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, 180, 2)
+    clean = _text_only(gray, np.zeros(gray.shape, bool))
+    assert np.count_nonzero(clean == 0) >= 0.8 * np.count_nonzero(gray == 180)
