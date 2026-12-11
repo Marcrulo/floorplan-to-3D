@@ -59,9 +59,12 @@ centimetres under *Preferences → Unit*.
   double doors are detected, and a door in an outside wall becomes a front door.
 - **Windows:** thin parallel lines or a grey band inside an outside wall, also when a door sits right beside
   the window with no wall between them.
-- **Scale:** worked out from the metre labels on the plan (e.g. `7,79`). If they can't be read, the tool
-  stops and asks for `--scale`.
+- **Scale:** worked out from the measurements on the plan (`7,79`, `4.00 m`, `754`, `230 CM`). If they can't
+  be read, the tool stops and asks for `--scale`.
 - **Wall height:** taken from an `H : 2,30` label, else 2.50 m.
+- **Several floors in one image:** when the floors are titled (`Stueplan`, `1. sal`, `Kælder`, …) and drawn
+  with white space between them, each floor is converted on its own. It keeps its place in the image,
+  gets its own wall height from its own `H :` label, and has its title written under it.
 - **Rooms:** the enclosed areas that contain a room name. Open-plan spaces get combined names such as
   `Køkken/Stue`.
 
@@ -81,7 +84,8 @@ build on it.
 
 - Works best on the common Danish listing styles: solid black or red walls and the usual door and window
   symbols.
-- Handles one floor per image. Stairs, the terrace, kitchen and bathroom fittings, and furniture are not converted.
+- Several floors in one image are told apart only by their titles; untitled floors become one plan.
+- Stairs, the terrace, kitchen and bathroom fittings, and furniture are not converted.
 - Door swing direction is not detected.
 - Rooms without a readable name label are left out.
 

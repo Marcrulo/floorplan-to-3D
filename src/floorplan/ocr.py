@@ -55,6 +55,14 @@ def _tesseract(img: np.ndarray, factor: float) -> list[Word]:
     return words
 
 
+def read_line(gray: np.ndarray, box: tuple[int, int, int, int]) -> str:
+    """OCR one line of text in box (x0, y0, x1, y1), with a little white space around it."""
+    x0, y0, x1, y1 = box
+    pad = (y1 - y0) // 2
+    crop = gray[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
+    return pytesseract.image_to_string(crop, lang="dan", config="--psm 7").strip() if crop.size else ""
+
+
 def _text_only(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Black-on-white image with walls, long lines and non-text-sized blobs removed."""
     ink = (gray < 160).astype(np.uint8)

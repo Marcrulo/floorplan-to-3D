@@ -37,20 +37,45 @@ Nothing here is designed yet: each step starts with a look at the plans named, t
 
 ## Next steps
 
-### 1. Measurements written with a decimal point (Mæglerhuset)
+### 1. Measurements written with a decimal point (Mæglerhuset) — done
 
 Both Mæglerhuset plans in the sample stop with "Could not determine scale". They write `4.00 m`: a decimal
 point, and the `m` as a separate word. `METRES_RE` in `ocr.py` only takes `4,00` or `4,00m`, so no
 measurement is found at all. Accept the point, and a number followed by a lone `m` word next to it. Watch that
 OCR noise like `2.43` read from a height label (`H: 2.43 m`) is still taken as the height, not a length.
 
-### 2. Several floors in one image (Mæglerhuset, Marcus Bolig, one home.dk plan)
+### 2. Several floors in one image (Mæglerhuset, Marcus Bolig, one home.dk plan) — done
 
 Several sample plans put two or three floors side by side or one above the other, each titled
 (`STUEPLAN`, `1. SAL`, `KÆLDER`, `6. Sal`, `7. Sal`). Today they become one plan, with every floor's walls in
 one model. Split the image into floors (separate groups of walls with white space between them), convert each,
 and merge them the way listing links already do (`floorplan.merge`), captioned with the floor's title. The
 README lists "one floor per image" as a limitation, so update it.
+
+Design (2026-12-11, after looking at the six multi-floor samples):
+
+- **Titles.** A floor title is a floor word (`Stueplan`, `Kælder`, `Tagetage`, `1. sal` read as `1` + `sal`, `1.SAL`,
+  `2. etage`, a bare `Stue`, …) that can see out of the floors. In at least one direction, rays from its start,
+  middle and end leave the image without meeting a wall. Words that are also room names (`Stue`, `Kælder`, `Loft`)
+  must see out on two sides. A room label can still do that, through a door on one side and a window on another.
+  It then shares its piece of the image with the real title, which wins. When OCR reads only `sal`, the line left
+  of it is read again on its own (EDC's `1. sal`). Fewer than two titles, or no cut found, means one floor,
+  converted exactly as before.
+- **Which floor a title names.** Some agents put the title above its floor (EDC, Mæglerhuset, Marcus Bolig),
+  others below it (Thomas Nielsen, home.dk). One plan always uses one side. home.dk's `1. Sal` sits almost
+  halfway between two stacked floors, so the side is a vote: each title leans towards the nearer wall straight
+  above or below it, weighted by how much nearer. Each title's anchor is the first wall pixel on the winning side.
+- **Splitting.** Cut the image recursively at the widest wall-free band (vertical or horizontal, at least 3
+  wall thicknesses) that has an anchor on both sides. The cut never runs through a wall, and a detached
+  shed stays with its floor (Mæglerhuset's Skur).
+- **Converting.** OCR and the scale are done once for the whole image: one drawing, one scale, and
+  more labels to agree. Each floor's walls, openings and rooms are found in its own crop. Its height comes from
+  its own `H:` label. Wall ids get an `f<n>-` prefix.
+- **Result on the sample.** All seven multi-floor images split where they should, and the eight single-floor
+  plans are untouched. Still open: home-c6ab70e2's compass arrow is read as walls of the floor beside it,
+  which pulls that floor's caption towards the arrow.
+- **Layout.** Floors stay where the image draws them, already side by side (the user's choice for listing links),
+  so the `--debug` image still lines up. Each gets its title as a label under it, as `merge` does.
 
 ### 3. Small, rotated cm labels (Marcus Bolig)
 

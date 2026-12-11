@@ -37,4 +37,6 @@ def draw_overlay(gray: np.ndarray, plan_px: Plan) -> np.ndarray:
         cx = sum(p[0] for p in r.polygon) / len(r.polygon)
         cy = sum(p[1] for p in r.polygon) / len(r.polygon)
         draw.text((cx, cy), r.name, fill=(0, 90, 200), font=font, anchor="mm")
+    for lb in plan_px.labels:  # floor titles, when the image holds several floors
+        draw.text(lb.position, lb.text, fill=(200, 0, 120), font=font, anchor="mm")
     return cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)

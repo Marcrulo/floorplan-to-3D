@@ -42,7 +42,8 @@ def _convert_one(image: Path, out: Path, args: argparse.Namespace) -> bool:
     kinds = [o.kind for o in plan.openings]
     print(f"Wrote {out}: {len(plan.walls)} walls, {kinds.count('door') + kinds.count('double_door')} doors, "
           f"{kinds.count('window')} windows, rooms: {', '.join(r.name for r in plan.rooms) or 'none'}; "
-          f"scale {plan.scale_px_per_m:.1f} px/m, wall height {plan.wall_height:.2f} m")
+          f"scale {plan.scale_px_per_m:.1f} px/m, wall height {plan.wall_height:.2f} m"
+          + (f"; floors: {', '.join(lb.text for lb in plan.labels)}" if plan.labels else ""))
     return True
 
 
