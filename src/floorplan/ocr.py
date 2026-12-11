@@ -26,6 +26,7 @@ class Word:
 LENGTH_RE = re.compile(r"^\d{1,2},\d{2}$")
 MIN_CONF = 30
 NAME_MIN_CONF = 60
+SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
 
 
 @dataclass
@@ -88,6 +89,12 @@ def _is_punct(text: str) -> bool:
     return all(not c.isalnum() for c in text)
 
 
+def _is_room_name(text: str) -> bool:
+    """Words like "Stue", "WC", "Bad/WC", "Køkken/alrum", "Gæste-WC"; not stair marks like "op"."""
+    parts = re.split(r"[/-]", text)
+    return all(p.isalpha() and (len(p) >= 3 or p.upper() in SHORT_NAMES) for p in parts)
+
+
 def parse_labels(words: list[Word]) -> Labels:
     lengths: list[tuple[float, Word]] = []
     height: float | None = None
@@ -102,5 +109,5 @@ def parse_labels(words: list[Word]) -> Labels:
             height = float(w.text.replace(",", "."))
         else:
             lengths.append((float(w.text.replace(",", ".")), w))
-    names = [w for w in words if w.text.isalpha() and len(w.text) >= 3 and w.conf >= NAME_MIN_CONF]
+    names = [w for w in words if _is_room_name(w.text) and w.conf >= NAME_MIN_CONF]
     return Labels(lengths, height, names)

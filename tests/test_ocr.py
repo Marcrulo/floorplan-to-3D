@@ -24,3 +24,10 @@ def test_read_words_reference_image():
     g = load_gray("tests/fixtures/edc_stueplan.png")
     texts = {w.text for w in read_words(g, wall_mask(g)[0])}
     assert {"3,44", "1,83", "1,58", "2,35", "2,15", "5,71", "3,49", "7,79", "2,30", "Køkken", "Bad", "Stue"} <= texts
+
+
+def test_common_danish_room_names_kept():
+    W = lambda t, c=90: Word(t, (0, 0, 40, 20), c)  # noqa: E731
+    names = [w.text for w in parse_labels([W("WC"), W("Bad/WC"), W("Køkken/alrum"), W("Bryggers"), W("Gæste-WC"),
+                                           W("op"), W("Sy", 50), W("/"), W("H")]).names]
+    assert names == ["WC", "Bad/WC", "Køkken/alrum", "Bryggers", "Gæste-WC"]
