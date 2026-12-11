@@ -47,3 +47,14 @@ def test_reference_openings():
     kinds = sorted(o.kind for o in ops)
     assert kinds.count("window") == 2 and kinds.count("double_door") == 1 and kinds.count("door") == 3, kinds
     assert sum(o.exterior for o in ops if o.kind == "door") == 1  # the front door
+
+
+def test_reference_bridges_only_span_their_opening():
+    g = load_gray("tests/fixtures/edc_stueplan.png")
+    mask, t = wall_mask(g)
+    walls, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, 131.3)
+    by = {w.id: w for w in walls}
+    for o in ops:
+        b = by[o.wall_id]
+        length = ((b.end[0] - b.start[0]) ** 2 + (b.end[1] - b.start[1]) ** 2) ** 0.5
+        assert length <= o.width + 3 * t, (o, b)

@@ -12,6 +12,7 @@ from floorplan.model import Pt, Wall
 SPUR_FACTOR = 1.0  # spurs shorter than one wall thickness are skeleton noise (jamb stubs are longer)
 MERGE_FACTOR = 0.5  # nodes closer than this many thicknesses are one junction
 SNAP_DEG = 3.0
+GAP_FACTOR = 20.0  # openings are at most ~20 wall thicknesses wide (2.6 m / 0.15 m)
 SNAP_PX = 2.0
 KINK_FACTOR = 0.75  # bends deviating less than this many thicknesses from straight are skeleton noise
 
@@ -197,6 +198,23 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
                 along = ang if axis == 1 else abs(ang - 90)
                 if min(along, 180 - along) < SNAP_DEG or off <= SNAP_PX:
                     suf.union(a, b)
+            # Free ends facing each other across an opening on (almost) the same line share it too.
+            inc: dict[int, list[tuple[int, int]]] = {}
+            for sg in segs:
+                inc.setdefault(sg[0], []).append(sg)
+                inc.setdefault(sg[1], []).append(sg)
+            free = [n for n, ss in inc.items() if len(ss) == 1 and n in suf.p]
+            other = 1 - axis
+            for i, n1 in enumerate(free):
+                for n2 in free[i + 1:]:
+                    p1, p2 = nodes[n1], nodes[n2]
+                    if abs(p1[axis] - p2[axis]) > 0.5 * t or abs(p1[other] - p2[other]) > GAP_FACTOR * t:
+                        continue
+                    o1 = nodes[next(x for x in inc[n1][0] if x != n1)]
+                    o2 = nodes[next(x for x in inc[n2][0] if x != n2)]
+                    # each wall must point from its far end towards the other free end
+                    if (p1[other] - o1[other]) * (p2[other] - p1[other]) > 0 and (p2[other] - o2[other]) * (p1[other] - p2[other]) > 0:
+                        suf.union(n1, n2)
             gs: dict[int, list[int]] = {}
             for n in suf.p:
                 gs.setdefault(suf.find(n), []).append(n)

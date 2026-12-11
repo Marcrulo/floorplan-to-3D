@@ -14,6 +14,7 @@ ALIGN_DEG = 35.0  # a free wall end must point roughly at the gap
 WINDOW_ALIGN_DEG = 20.0
 ARC_MIN_DEG = 60.0
 INK = 160
+ANCHOR_FACTOR = 1.5  # max distance (in wall thicknesses) from anchoring node to the opening edge
 
 
 @dataclass
@@ -158,7 +159,8 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
             if nb.out is not None and -(nb.out[0] * u[0] + nb.out[1] * u[1]) < cos_al:
                 continue
             fa, fb = _exit(mask, a, b), _exit(mask, b, a)
-            if fa is None or fb is None:
+            # The anchoring wall points must sit at the opening, not further along a wall.
+            if fa is None or fb is None or math.dist(a, fa) > ANCHOR_FACTOR * t or math.dist(b, fb) > ANCHOR_FACTOR * t:
                 continue
             L = math.dist(fa, fb)
             if not (MIN_W * px_per_m <= L <= MAX_W * px_per_m) or _wall_fraction(mask, fa, fb) > 0.1:

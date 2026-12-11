@@ -59,3 +59,15 @@ def test_each_wall_keeps_its_own_thickness():
     assert thin and all(abs(w.thickness - 9) <= 2 for w in thin)
     outer = [w for w in walls if w.start[0] == w.end[0] and abs(w.start[0] - to_px(BOX_PLAN, (0, 0))[0]) < 3]
     assert outer and all(abs(w.thickness - 15) <= 2 for w in outer)
+
+
+def test_wall_pieces_across_a_gap_share_their_line():
+    img = render(replace(BOX_PLAN, doors=[], windows=[], labels=[], walls=BOX_PLAN.walls[:3] + [((0, 4), (0, 2.8)), ((0, 1.2), (0, 0))]))
+    x0, _ = map(int, to_px(BOX_PLAN, (0, 0)))
+    _, y1 = map(int, to_px(BOX_PLAN, (0, 1.2)))
+    img[: y1 - 10, x0 - 20:x0 + 20] = 255  # redraw the upper left piece 4 px further right
+    a = tuple(map(int, to_px(BOX_PLAN, (0, 0))))
+    cv2.rectangle(img, (a[0] - 7 + 4, a[1] - 7), (a[0] + 7 + 4, y1), (0, 0, 0), -1)
+    mask, t = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    left = [w for w in vectorize_walls(mask, t) if w.start[0] == w.end[0] and w.start[0] < x0 + 20]
+    assert len(left) == 2 and left[0].start[0] == left[1].start[0]
