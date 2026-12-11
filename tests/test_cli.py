@@ -41,3 +41,14 @@ def test_cli_creates_missing_output_folder(tmp_path):
     out = tmp_path / "new" / "dir" / "p.sh3d"
     assert main([str(img), "-o", str(out), "--debug"]) == 0
     assert out.exists() and out.with_suffix(".json").exists()
+
+
+def test_cli_missing_tesseract_gives_install_hint(tmp_path, capsys, monkeypatch):
+    import pytesseract
+
+    monkeypatch.setattr(pytesseract.pytesseract, "tesseract_cmd", str(tmp_path / "no-tesseract"))
+    img = tmp_path / "p.png"
+    cv2.imwrite(str(img), render(BOX_PLAN))
+    assert main([str(img)]) == 2
+    err = capsys.readouterr().err
+    assert "tesseract-ocr-dan" in err

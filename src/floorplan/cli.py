@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import cv2
+import pytesseract
 
 from floorplan.debug import draw_overlay
 from floorplan.export_sh3d import write_sh3d
@@ -57,6 +58,11 @@ def main(argv: list[str] | None = None) -> int:
         plan = convert(args.image, out, args.scale, args.height, args.debug)
     except (ScaleError, FileNotFoundError, ValueError) as e:
         print(f"floorplan2sh3d: {e}", file=sys.stderr)
+        return 2
+    except (pytesseract.TesseractNotFoundError, pytesseract.TesseractError) as e:
+        print(f"floorplan2sh3d: text recognition failed ({e}).\n"
+              "Install Tesseract with Danish support, e.g. on Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-dan",
+              file=sys.stderr)
         return 2
     kinds = [o.kind for o in plan.openings]
     print(f"Wrote {out}: {len(plan.walls)} walls, {kinds.count('door') + kinds.count('double_door')} doors, "
