@@ -55,6 +55,10 @@ python3 -m venv --system-site-packages .venv     # the venv reuses that OpenCV
 .venv/bin/pytest                                 # optional: run the tests
 ```
 
+Eight tests compare against a real listing plan. That image isn't in the repository, because it belongs to
+the listing's owner. Put a copy of the plan used during development (or your own, adjusting the expected
+values) at `tests/fixtures/edc_stueplan.png` to run them; otherwise they are skipped.
+
 Sweet Home 3D: `flatpak install flathub com.sweethome3d.Sweethome3d`. One test also loads the
 generated files with Sweet Home 3D's own reader (via `java`); it is skipped if the Flatpak isn't installed.
 

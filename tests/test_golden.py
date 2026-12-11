@@ -1,6 +1,10 @@
+import cv2
+import pytest
+
 from floorplan.cli import convert
 
 
+@pytest.mark.reference
 def test_reference_plan(tmp_path):
     plan = convert("tests/fixtures/edc_stueplan.png", str(tmp_path / "ref.sh3d"))
     xs = [c for w in plan.walls for c in (w.start[0], w.end[0])]
@@ -17,10 +21,8 @@ def test_reference_plan(tmp_path):
     assert (tmp_path / "ref.json").exists()
 
 
-import cv2  # noqa: E402
-import pytest  # noqa: E402
 
-
+@pytest.mark.reference
 @pytest.mark.parametrize("factor", [0.75, 2.0])
 def test_reference_plan_at_other_resolutions(tmp_path, factor):
     img = cv2.imread("tests/fixtures/edc_stueplan.png")

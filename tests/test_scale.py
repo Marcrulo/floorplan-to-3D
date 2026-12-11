@@ -17,6 +17,7 @@ def test_scale_from_synthetic_labels_any_resolution():
         assert abs(s - ppm) / ppm < 0.03, (ppm, s)
 
 
+@pytest.mark.reference
 def test_scale_reference_image():
     g = load_gray("tests/fixtures/edc_stueplan.png")
     mask, _ = wall_mask(g)

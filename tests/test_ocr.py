@@ -1,3 +1,4 @@
+import pytest
 import cv2
 
 from floorplan.image import load_gray, wall_mask
@@ -20,6 +21,7 @@ def test_read_words_on_synthetic_plan():
     assert {"Stue", "Køkken", "3,35", "3,85", "2,30"} <= texts
 
 
+@pytest.mark.reference
 def test_read_words_reference_image():
     g = load_gray("tests/fixtures/edc_stueplan.png")
     texts = {w.text for w in read_words(g, wall_mask(g)[0])}

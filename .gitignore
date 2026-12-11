@@ -5,3 +5,7 @@ out/
 *.sh3d
 *-debug.png
 .superpowers/
+
+# Listing images belong to their owners; keep them local only
+tests/fixtures/*.png
+tests/fixtures/*.jpg

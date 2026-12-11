@@ -1,3 +1,4 @@
+import pytest
 from dataclasses import replace
 
 import cv2
@@ -40,6 +41,7 @@ def test_open_passage_gets_no_opening():
     assert ops == []
 
 
+@pytest.mark.reference
 def test_reference_openings():
     g = load_gray("tests/fixtures/edc_stueplan.png")
     mask, t = wall_mask(g)
@@ -49,6 +51,7 @@ def test_reference_openings():
     assert sum(o.exterior for o in ops if o.kind == "door") == 1  # the front door
 
 
+@pytest.mark.reference
 def test_reference_bridges_only_span_their_opening():
     g = load_gray("tests/fixtures/edc_stueplan.png")
     mask, t = wall_mask(g)

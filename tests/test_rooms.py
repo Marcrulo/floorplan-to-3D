@@ -1,3 +1,4 @@
+import pytest
 from dataclasses import replace
 
 import cv2
@@ -35,6 +36,7 @@ def test_open_plan_merges_names_and_unnamed_dropped():
     assert detect_rooms(mask, walls, [], 100) == []
 
 
+@pytest.mark.reference
 def test_reference_rooms():
     g = load_gray("tests/fixtures/edc_stueplan.png")
     mask, t = wall_mask(g)
