@@ -5,11 +5,17 @@ import cv2
 import numpy as np
 from skimage.morphology import skeletonize
 
-DARK = 50  # walls are solid black (0-12); dark-grey appliance fills (~80) and coloured fills are lighter
+DARK = 50  # walls are solid black (0-12) or a strong colour; dark-grey appliance fills (~80) and pale fills are lighter
 
 
 def load_gray(path: str) -> np.ndarray:
-    """Load an image as uint8 grayscale, compositing any alpha channel onto white."""
+    """Load an image as uint8 grayscale, compositing any alpha channel onto white.
+
+    Some agents draw the whole plan in a strong colour such as pure red, which as brightness is mid-grey (~76)
+    and would not count as wall. When strongly coloured ink outnumbers black ink, each pixel's grey is its
+    darkest colour channel instead, so that colour is as dark as black. On a black plan, coloured accents
+    (an orange entrance arrow) and pale fills keep their brightness.
+    """
     img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
     if img is None:
         raise FileNotFoundError(f"Cannot read image: {path}")
@@ -20,7 +26,10 @@ def load_gray(path: str) -> np.ndarray:
     if img.shape[2] == 4:
         a = img[:, :, 3:4].astype(np.float32) / 255.0
         img = (img[:, :, :3].astype(np.float32) * a + 255.0 * (1.0 - a)).round().astype(np.uint8)
-    return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    darkest = img.min(axis=2)
+    coloured_ink = np.count_nonzero((darkest < DARK) & (gray >= DARK))
+    return darkest if coloured_ink > np.count_nonzero(gray < DARK) else gray
 
 
 def _open(mask: np.ndarray, k: int) -> np.ndarray:

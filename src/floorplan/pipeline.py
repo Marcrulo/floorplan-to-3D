@@ -20,7 +20,7 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
     mask, t = wall_mask(gray)
     labels = parse_labels(read_words(gray, mask))
     # --scale is given in pixels of the original image
-    px_per_m = scale * factor if scale else estimate_scale(mask, labels.lengths)
+    px_per_m = scale * factor if scale else estimate_scale(mask, labels.lengths, t)
     walls, openings = detect_openings(gray, mask, vectorize_walls(mask, t), t, px_per_m)
     rooms = detect_rooms(mask, walls, labels.names, px_per_m)
     wall_height = height or labels.height_m or DEFAULT_HEIGHT_M

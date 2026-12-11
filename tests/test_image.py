@@ -81,3 +81,27 @@ def test_dark_grey_appliance_touching_wall_dropped():
         cv2.circle(img, (cx, cy), r, (0, 0, 0), 2)  # burner rings
     mask, _ = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     assert not mask[y0 + 5:y0 + 60, x0:x0 + 60].any()
+
+
+def test_red_walls_found_like_black_ones(tmp_path):
+    img = render(BOX_PLAN)
+    black_mask, black_t = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    red = img.copy()
+    red[img.max(axis=2) < 50] = (0, 0, 255)  # the drawing in pure red (BGR), as some agents' plans are
+    p = tmp_path / "red.png"
+    cv2.imwrite(str(p), red)
+    mask, t = wall_mask(load_gray(str(p)))
+    assert abs(t - black_t) <= 1
+    assert (mask == black_mask).mean() > 0.99
+
+
+def test_coloured_accent_on_black_plan_is_not_a_wall(tmp_path):
+    img = render(replace(BOX_PLAN, labels=[]))
+    a = tuple(map(int, to_px(BOX_PLAN, (6.6, 1.0))))
+    b = tuple(map(int, to_px(BOX_PLAN, (6.6, 2.5))))
+    cv2.line(img, a, b, (20, 160, 245), 15)  # orange entrance marker outside the plan, wall-sized
+    p = tmp_path / "accent.png"
+    cv2.imwrite(str(p), img)
+    mask, _ = wall_mask(load_gray(str(p)))
+    x, y = map(int, to_px(BOX_PLAN, (6.6, 1.75)))
+    assert not mask[y, x]
