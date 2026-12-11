@@ -9,3 +9,7 @@ out/
 # Listing images belong to their owners; keep them local only
 tests/fixtures/*.png
 tests/fixtures/*.jpg
+
+# Drop folder: put your own floor plans here; only the folder itself is committed
+plans/*
+!plans/.gitkeep

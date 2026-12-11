@@ -49,7 +49,7 @@ def write_sh3d(plan: Plan, path: str) -> None:
         if w.wall_at_end:
             attrs["wallAtEnd"] = w.wall_at_end
         attrs.update(xStart=_cm(w.start[0]), yStart=_cm(w.start[1]), xEnd=_cm(w.end[0]), yEnd=_cm(w.end[1]),
-                     height=_cm(plan.wall_height), thickness=_cm(w.thickness))
+                     height=_cm(w.height or plan.wall_height), thickness=_cm(w.thickness))
         ET.SubElement(home, "wall", attrs)
 
     used: set[str] = set()
@@ -78,6 +78,10 @@ def write_sh3d(plan: Plan, path: str) -> None:
         el = ET.SubElement(home, "room", {"id": f"room{i}", "name": r.name, "areaVisible": "true", "ceilingFlat": "true"})
         for px, py in r.polygon:
             ET.SubElement(el, "point", {"x": _cm(px), "y": _cm(py)})
+
+    for i, lb in enumerate(plan.labels):
+        el = ET.SubElement(home, "label", {"id": f"label{i}", "x": _cm(lb.position[0]), "y": _cm(lb.position[1])})
+        ET.SubElement(el, "text").text = lb.text  # Sweet Home 3D reads label text from a child element
 
     ET.indent(home)
     xml = ET.tostring(home, encoding="unicode", xml_declaration=False)

@@ -9,6 +9,45 @@ floorplan2sh3d stueplan.png            # writes stueplan.sh3d and stueplan.json 
 floorplan2sh3d stueplan.png -o out/hus.sh3d --debug
 ```
 
+### From a listing link
+
+```
+.venv/bin/floorplan2sh3d-gui
+```
+
+opens a small window: paste the link to a home on EDC, home, Nybolig, danbolig, Estate, RealMæglerne or
+LokalBolig and press *Convert*. The tool finds every floor plan on the page and puts them next to each other,
+each with its name underneath, in one file named after the address:
+
+```
+plans/out/Skæring Have 10, 8250 Egå/
+    Skæring Have 10, 8250 Egå.sh3d      open this in Sweet Home 3D
+    Skæring Have 10, 8250 Egå.json
+    plan-1.png, plan-1-debug.png, …     the downloaded plans and what was detected on them
+```
+
+Converting the same home again replaces its folder. Links to other estate agents' sites are tried too: the tool
+then looks through all the pictures on the page for ones that look like floor plans.
+
+Boligsiden and Boliga don't allow automatic downloads. A link from them that leads on to the estate agent's
+page is followed, and the window says which page it used; otherwise open the listing there, click through to
+the agent, and paste that link.
+
+Without the window: `.venv/bin/floorplan2sh3d <link>` does the same and prints what it found.
+
+### Converting a folder of plans
+
+Put your floor plan images (PNG or JPEG) in the `plans/` folder and run
+
+```
+.venv/bin/floorplan2sh3d plans/ --debug
+```
+
+Each image `plans/<name>.png` gets its own folder: `plans/out/<name>/` with `<name>.sh3d`, `<name>.json`
+and `<name>-debug.png`.
+Any folder works the same way, and `-o` picks another output folder. If one image fails, the others are
+still converted. The images and results in `plans/` are not committed.
+
 Open the `.sh3d` file in Sweet Home 3D. Sweet Home 3D shows sizes in feet by default; switch to
 centimetres under *Preferences → Unit*.
 
@@ -28,7 +67,7 @@ centimetres under *Preferences → Unit*.
 
 | Option | Meaning |
 |---|---|
-| `-o, --output FILE` | Output `.sh3d`. A `.json` with the same name is written alongside it. |
+| `-o, --output FILE` | Output `.sh3d`. A `.json` with the same name is written alongside it. For a folder: the output folder, one subfolder per image (default `<folder>/out`). |
 | `--scale PX_PER_M` | Pixels per metre in the image. Use this when the plan has no readable measurements. |
 | `--height M` | Wall height in metres. Overrides the plan's `H :` label. |
 | `--debug` | Also writes `<output>-debug.png`, showing what was detected on top of the image. |
@@ -48,7 +87,7 @@ Check the `--debug` image, then fix anything that was missed in Sweet Home 3D.
 ## Setup (Ubuntu)
 
 ```
-sudo apt install tesseract-ocr tesseract-ocr-dan python3-venv
+sudo apt install tesseract-ocr tesseract-ocr-dan python3-venv python3-tk
 pip install --user opencv-python                 # or: sudo apt install python3-opencv
 python3 -m venv --system-site-packages .venv     # the venv reuses that OpenCV
 .venv/bin/pip install -e '.[dev]'

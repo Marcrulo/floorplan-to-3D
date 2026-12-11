@@ -15,6 +15,7 @@ dev = ["pytest"]
 
 [project.scripts]
 floorplan2sh3d = "floorplan.cli:main"
+floorplan2sh3d-gui = "floorplan.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

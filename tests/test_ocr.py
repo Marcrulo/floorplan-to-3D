@@ -33,3 +33,24 @@ def test_common_danish_room_names_kept():
     names = [w.text for w in parse_labels([W("WC"), W("Bad/WC"), W("Køkken/alrum"), W("Bryggers"), W("Gæste-WC"),
                                            W("op"), W("Sy", 50), W("/"), W("H")]).names]
     assert names == ["WC", "Bad/WC", "Køkken/alrum", "Bryggers", "Gæste-WC"]
+
+
+def _w(t, x, y):
+    return Word(t, (x, y, 40, 20), 95)
+
+
+def test_metres_with_unit():  # RealMæglerne: 7,54m and H:2,57m
+    lab = parse_labels([_w("7,54m", 100, 100), _w("H:2,57m", 300, 300)])
+    assert [v for v, _ in lab.lengths] == [7.54] and lab.height_m == 2.57
+
+
+def test_plain_centimetres():  # home, Nybolig, EDC: 754 and H:300
+    lab = parse_labels([_w("754", 100, 100), _w("H:300", 300, 300), _w("42", 500, 500), _w("5000", 600, 600)])
+    assert [v for v, _ in lab.lengths] == [7.54] and lab.height_m == 3.0
+
+
+def test_centimetres_with_unit_word():  # LokalBolig: 230 CM and Loftshøjde: 230 CM
+    lab = parse_labels([_w("230", 100, 100), _w("CM", 145, 100),
+                        _w("Loftshøjde", 300, 300), _w("230", 345, 300), _w("CM", 390, 300)])
+    assert [v for v, _ in lab.lengths] == [2.30] and lab.height_m == 2.30
+    assert "CM" not in [w.text for w in lab.names]

@@ -23,7 +23,12 @@ class Word:
         return (x + w / 2, y + h / 2)
 
 
-LENGTH_RE = re.compile(r"^\d{1,2},\d{2}$")
+# Measurement styles: 7,79 and 7,54m are metres; 754 (and "230 CM") are centimetres.
+METRES_RE = re.compile(r"^(\d{1,2},\d{2})m?$", re.IGNORECASE)
+CM_RE = re.compile(r"^\d{2,4}$")
+CM_RANGE = (50, 3000)
+H_INLINE_RE = re.compile(r"^H:(.+)$", re.IGNORECASE)  # "H:300", "H:2,57m"
+HEIGHT_WORDS = {"H", "LOFTSHØJDE"}  # a value right of one of these is the room height
 MIN_CONF = 30
 NAME_MIN_CONF = 60
 SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
@@ -95,19 +100,33 @@ def _is_room_name(text: str) -> bool:
     return all(p.isalpha() and (len(p) >= 3 or p.upper() in SHORT_NAMES) for p in parts)
 
 
+def _metres(text: str) -> float | None:
+    """The length a label states, in metres, or None if it isn't a measurement."""
+    if m := METRES_RE.match(text):
+        return float(m.group(1).replace(",", "."))
+    if CM_RE.match(text) and CM_RANGE[0] <= int(text) <= CM_RANGE[1]:
+        return int(text) / 100
+    return None
+
+
 def parse_labels(words: list[Word]) -> Labels:
     lengths: list[tuple[float, Word]] = []
     height: float | None = None
     for w in words:
-        if not LENGTH_RE.match(w.text):
+        if (h := H_INLINE_RE.match(w.text)) and (v := _metres(h.group(1))) is not None:
+            height = v
+            continue
+        value = _metres(w.text)
+        if value is None:
             continue
         x, y, bw, bh = w.box
         left = [o for o in words if o is not w and not _is_punct(o.text)
                 and abs(o.center[1] - w.center[1]) < bh and o.box[0] + o.box[2] <= x + 2 and x - (o.box[0] + o.box[2]) <= 3 * bh]
         nearest = max(left, key=lambda o: o.box[0] + o.box[2], default=None)
-        if nearest is not None and nearest.text.rstrip(":").upper() == "H":
-            height = float(w.text.replace(",", "."))
+        if nearest is not None and nearest.text.rstrip(":").upper() in HEIGHT_WORDS:
+            height = value
         else:
-            lengths.append((float(w.text.replace(",", ".")), w))
-    names = [w for w in words if _is_room_name(w.text) and w.conf >= NAME_MIN_CONF]
+            lengths.append((value, w))
+    names = [w for w in words if _is_room_name(w.text) and w.conf >= NAME_MIN_CONF
+             and w.text.rstrip(":").upper() not in HEIGHT_WORDS]
     return Labels(lengths, height, names)

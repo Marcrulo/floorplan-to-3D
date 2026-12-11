@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from floorplan.export_sh3d import write_sh3d
-from floorplan.model import Opening, Plan, Room, Wall
+from floorplan.model import Label, Opening, Plan, Room, Wall
 
 
 def _sh3d_lib() -> str | None:
@@ -67,9 +67,24 @@ def test_wrong_units_rejected(tmp_path):
 @pytest.mark.skipif(not SH3D_LIB, reason="Sweet Home 3D not installed")
 def test_sweet_home_3d_loads_it(tmp_path):
     p = tmp_path / "a.sh3d"
-    write_sh3d(_plan(), str(p))
+    plan = _plan()
+    plan.labels = [Label("Stueplan", (2, 5))]
+    write_sh3d(plan, str(p))
     out = subprocess.run(["java", "-Djava.awt.headless=true", "-Dstdout.encoding=UTF-8", "-cp", f"{SH3D_LIB}/*",
                           "tools/Sh3dCheck.java", str(p)], capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert out.returncode == 0, out.stderr
     assert "walls=4 rooms=1 doors=3 joined=4 height=230.0" in out.stdout
     assert "room Entré & Køkken 12.0" in out.stdout
+    assert "labels=1" in out.stdout and "label Stueplan" in out.stdout
+
+
+def test_wall_height_and_labels_in_xml(tmp_path):
+    plan = _plan()
+    plan.walls[1] = replace(plan.walls[1], height=2.6)
+    plan.labels = [Label("Stueplan", (2, 5))]
+    p = tmp_path / "a.sh3d"
+    write_sh3d(plan, str(p))
+    root = ET.fromstring(zipfile.ZipFile(p).read("Home.xml"))
+    assert [w.get("height") for w in root.findall("wall")] == ["230.0", "260.0", "230.0", "230.0"]
+    (label,) = root.findall("label")
+    assert (label.findtext("text"), label.get("x"), label.get("y")) == ("Stueplan", "200.0", "500.0")

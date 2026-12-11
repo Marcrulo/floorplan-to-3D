@@ -6,7 +6,7 @@ to the metre plan that is written to ``plan.json`` and handed to exporters.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Literal
 
 Pt = tuple[float, float]
@@ -20,6 +20,7 @@ class Wall:
     thickness: float
     wall_at_start: str | None = None
     wall_at_end: str | None = None
+    height: float | None = None  # metres; None means the plan's wall_height
 
 
 @dataclass
@@ -40,6 +41,13 @@ class Room:
 
 
 @dataclass
+class Label:
+    """Free text on the plan, e.g. the name of a floor."""
+    text: str
+    position: Pt
+
+
+@dataclass
 class Plan:
     walls: list[Wall]
     openings: list[Opening]
@@ -48,6 +56,7 @@ class Plan:
     scale_px_per_m: float
     units: Literal["px", "m"] = "px"
     source_image: str = ""
+    labels: list[Label] = field(default_factory=list)
 
     def to_metres(self) -> Plan:
         if self.units == "m":
@@ -65,6 +74,7 @@ class Plan:
             walls=[replace(w, start=pt(w.start), end=pt(w.end), thickness=w.thickness / s) for w in self.walls],
             openings=[replace(o, center=pt(o.center), width=o.width / s) for o in self.openings],
             rooms=[replace(r, polygon=[pt(p) for p in r.polygon]) for r in self.rooms],
+            labels=[replace(lb, position=pt(lb.position)) for lb in self.labels],
             units="m",
         )
 
@@ -78,4 +88,5 @@ class Plan:
         walls = [Wall(**{**w, "start": tup(w["start"]), "end": tup(w["end"])}) for w in d.pop("walls")]
         openings = [Opening(**{**o, "center": tup(o["center"])}) for o in d.pop("openings")]
         rooms = [Room(r["name"], [tup(p) for p in r["polygon"]]) for r in d.pop("rooms")]
-        return Plan(walls=walls, openings=openings, rooms=rooms, **d)
+        labels = [Label(lb["text"], tup(lb["position"])) for lb in d.pop("labels", [])]
+        return Plan(walls=walls, openings=openings, rooms=rooms, labels=labels, **d)
