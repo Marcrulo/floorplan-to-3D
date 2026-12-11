@@ -23,8 +23,10 @@ class Word:
         return (x + w / 2, y + h / 2)
 
 
-# Measurement styles: 7,79 and 7,54m are metres; 754 (and "230 CM") are centimetres.
-METRES_RE = re.compile(r"^(\d{1,2},\d{2})m?$", re.IGNORECASE)
+# Measurement styles: 7,79, 7,54m and 4.00 (with "m" as its own word) are metres; 754 (and "230 CM") are
+# centimetres. "323m" is 3.23 m whose point OCR dropped: no room is hundreds of metres long.
+METRES_RE = re.compile(r"^(\d{1,2}[,.]\d{2})m?$", re.IGNORECASE)
+POINTLESS_RE = re.compile(r"^(\d{1,2})(\d{2})m$", re.IGNORECASE)
 CM_RE = re.compile(r"^\d{2,4}$")
 CM_RANGE = (50, 3000)
 H_INLINE_RE = re.compile(r"^H:(.+)$", re.IGNORECASE)  # "H:300", "H:2,57m"
@@ -104,6 +106,8 @@ def _metres(text: str) -> float | None:
     """The length a label states, in metres, or None if it isn't a measurement."""
     if m := METRES_RE.match(text):
         return float(m.group(1).replace(",", "."))
+    if m := POINTLESS_RE.match(text):
+        return float(f"{m.group(1)}.{m.group(2)}")
     if CM_RE.match(text) and CM_RANGE[0] <= int(text) <= CM_RANGE[1]:
         return int(text) / 100
     return None

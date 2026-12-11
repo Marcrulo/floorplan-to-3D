@@ -54,3 +54,15 @@ def test_centimetres_with_unit_word():  # LokalBolig: 230 CM and Loftshøjde: 23
                         _w("Loftshøjde", 300, 300), _w("230", 345, 300), _w("CM", 390, 300)])
     assert [v for v, _ in lab.lengths] == [2.30] and lab.height_m == 2.30
     assert "CM" not in [w.text for w in lab.names]
+
+
+def test_metres_with_decimal_point():  # Mæglerhuset: "4.00 m" and "H: 2.70 m", the m read as its own word
+    lab = parse_labels([_w("4.00", 100, 100), _w("m", 145, 100),
+                        _w("H", 300, 300), _w("2.70", 345, 300), _w("m", 390, 300)])
+    assert [v for v, _ in lab.lengths] == [4.00] and lab.height_m == 2.70
+    assert lab.names == []
+
+
+def test_metres_whose_point_ocr_dropped():  # Mæglerhuset's "3.23 m" is often read as "323m"
+    lab = parse_labels([_w("323m", 100, 100), _w("1001m", 300, 300), _w("H", 500, 500), _w("243m", 545, 500)])
+    assert [v for v, _ in lab.lengths] == [3.23, 10.01] and lab.height_m == 2.43
