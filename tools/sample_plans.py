@@ -4,6 +4,8 @@
     .venv/bin/python tools/sample_plans.py run --save before.json # on the old code
     .venv/bin/python tools/sample_plans.py run --compare before.json  # on the new code: what changed
 
+Plans with an answer key marked done (tools/label_plans.py) are also scored against it.
+
 The plans come from FindDatBolig's database (the sibling project), which holds each home's link to its floor
 plan on the agent's own image server. They go to plans/samples/, which is not committed: the images belong to
 the listings' owners. The same seed picks the same homes while they are for sale.
@@ -50,16 +52,25 @@ def fetch(db: Path, per_chain: int, chains: int, seed: int) -> None:
 def run(save: Path | None, compare: Path | None) -> None:
     sys.path.insert(0, str(ROOT / "src"))
     warnings.filterwarnings("ignore")
+    from floorplan.image import load_gray
     from floorplan.pipeline import analyse
+    sys.path.insert(0, str(ROOT / "tools"))
+    from plan_labels import from_plan, score, summary
 
     results = {}
     for path in sorted(SAMPLES.glob("*.jpg")) + sorted(SAMPLES.glob("*.png")):
         try:
-            plan, _ = analyse(str(path))
+            plan, gray = analyse(str(path))
             kinds = [o.kind for o in plan.openings]
             results[path.name] = {"walls": len(plan.walls), "doors": kinds.count("door") + kinds.count("double_door"),
                                   "windows": kinds.count("window"), "rooms": len(plan.rooms),
                                   "scale": round(plan.scale_px_per_m, 1)}
+            key = SAMPLES / "labels" / (path.name + ".json")
+            truth = json.loads(key.read_text()) if key.exists() else None
+            if truth and truth.get("done"):
+                ratio = load_gray(str(path)).shape[1] / gray.shape[1]
+                tol = (sorted(w.thickness for w in plan.walls)[len(plan.walls) // 2] if plan.walls else 10) * ratio
+                results[path.name]["score"] = score(truth, from_plan(plan, ratio), tol)
         except Exception as e:  # noqa: BLE001 - one bad plan must not stop the survey
             results[path.name] = {"error": str(e)[:60]}
     before = json.loads(compare.read_text()) if compare else {}
@@ -69,6 +80,9 @@ def run(save: Path | None, compare: Path | None) -> None:
         mark = "" if not compare else ("  (new)" if old is None else "" if old == r else
                                        f"  was: {old.get('error') or '{walls} walls {doors} doors {windows} windows {rooms} rooms {scale} px/m'.format(**old)}")
         print(f"{name[:34]:34s} {line}{mark}")
+        if "score" in r:
+            was = f"  was: {summary(old['score'])}" if old and "score" in old and old["score"] != r["score"] else ""
+            print(f"{'':34s} vs answer key: {summary(r['score'])}{was}")
     if save:
         save.write_text(json.dumps(results, indent=1))
 

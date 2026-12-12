@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Label floor plans</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; display: grid; grid-template-columns: 270px 1fr; height: 100vh; color: #1f2328; }
+  aside { border-right: 1px solid #d0d7de; display: flex; flex-direction: column; min-height: 0; background: #f6f8fa; }
+  aside h1 { font-size: 15px; margin: 12px 12px 6px; }
+  #plans { overflow: auto; flex: 1; margin: 0; padding: 0; list-style: none; }
+  #plans li { padding: 5px 12px; cursor: pointer; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #plans li:hover { background: #eaeef2; }
+  #plans li.cur { background: #ddf4ff; font-weight: 600; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #8c959f; flex: none; }
+  .dot.started { background: #f0b72f; border-color: #bf8700; }
+  .dot.done { background: #2da44e; border-color: #1a7f37; }
+  .help { font-size: 12.5px; padding: 10px 12px; border-top: 1px solid #d0d7de; color: #424a53; }
+  .help b { color: #1f2328; }
+  .help p { margin: 0 0 6px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid #afb8c1; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: #fff; }
+  main { display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0; }
+  header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #d0d7de; }
+  button { font: inherit; padding: 4px 10px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; cursor: pointer; }
+  button:hover { background: #f3f4f6; }
+  button.on { background: #0969da; border-color: #0969da; color: #fff; }
+  .sep { width: 1px; height: 22px; background: #d0d7de; margin: 0 4px; }
+  label.chk { display: flex; gap: 4px; align-items: center; user-select: none; }
+  #status { margin-left: auto; color: #57606a; font-size: 13px; }
+  #counts { color: #57606a; font-size: 13px; }
+  #wrap { position: relative; overflow: hidden; background: #e6e8eb; }
+  canvas { position: absolute; inset: 0; }
+  .sw { display: inline-block; width: 14px; height: 4px; vertical-align: middle; border-radius: 2px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Sample plans</h1>
+  <ul id="plans"></ul>
+  <div class="help">
+    <p><b>Walls</b> <kbd>W</kbd>: click along the wall's middle, corner to corner. Draw straight through doors
+      and windows; stop only at corners, ends and open passages. Lines chain, <kbd>Esc</kbd> or right-click ends.</p>
+    <p><b>Doors</b> <kbd>D</kbd> and <b>windows</b> <kbd>V</kbd>: click the opening's two ends along its wall.
+      Double and sliding doors are doors. An open passage gets nothing.</p>
+    <p><b>Text</b> <kbd>T</kbd>: click and type the room name (or floor title) as the plan writes it.</p>
+    <p><b>Select</b> <kbd>S</kbd>: click a mark, <kbd>Del</kbd> deletes, <kbd>Tab</kbd> swaps door/window,
+      double-click edits text. Drag an end or a text to move it.</p>
+    <p>Pan: drag with right/middle button or hold <kbd>Space</kbd>. Zoom: wheel. Hold <kbd>H</kbd> to hide marks.
+      <kbd>Alt</kbd> turns off snapping. <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes.</p>
+  </div>
+</aside>
+<main>
+  <header>
+    <button data-tool="wall"><span class="sw" style="background:#2563eb"></span> Wall <kbd>W</kbd></button>
+    <button data-tool="door"><span class="sw" style="background:#16a34a"></span> Door <kbd>D</kbd></button>
+    <button data-tool="window"><span class="sw" style="background:#ea580c"></span> Window <kbd>V</kbd></button>
+    <button data-tool="text"><span class="sw" style="background:#c026d3"></span> Text <kbd>T</kbd></button>
+    <button data-tool="select">Select <kbd>S</kbd></button>
+    <span class="sep"></span>
+    <button id="prefill" title="Fill in what the converter finds, then fix it">Start from the converter's result</button>
+    <button id="fit">Fit</button>
+    <span class="sep"></span>
+    <label class="chk"><input type="checkbox" id="done"> Done</label>
+    <span id="counts"></span>
+    <span id="status"></span>
+  </header>
+  <div id="wrap"><canvas id="cv"></canvas></div>
+</main>
+<script>
+const COL = { wall: "#2563eb", door: "#16a34a", window: "#ea580c", text: "#c026d3" };
+const SNAP = 10;  // screen px
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), wrap = document.getElementById("wrap");
+let plans = [], cur = null, img = null, L = null;  // L: labels of the current plan
+let view = { s: 1, x: 0, y: 0 }, tool = "wall", pending = null, mouse = null, sel = null, drag = null, pan = null;
+let undo = [], hide = false, space = false, saveTimer = null;
+
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $("status").textContent = t; };
+const toImg = (sx, sy) => [(sx - view.x) / view.s, (sy - view.y) / view.s];
+const toScr = (p) => [p[0] * view.s + view.x, p[1] * view.s + view.y];
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+function segDist(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], ll = dx * dx + dy * dy || 1e-9;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ll));
+  const q = [a[0] + t * dx, a[1] + t * dy];
+  return [dist(p, q), q];
+}
+
+async function loadList() {
+  plans = await (await fetch("/api/plans")).json();
+  const ul = $("plans");
+  ul.innerHTML = "";
+  for (const p of plans) {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="dot ${p.done ? "done" : p.started ? "started" : ""}"></span>`;
+    li.append(p.name.replace(/\.(jpe?g|png)$/i, ""));
+    li.title = p.name;
+    li.onclick = () => open(p.name);
+    if (p.name === cur) li.classList.add("cur");
+    ul.append(li);
+  }
+}
+
+async function open(name) {
+  await flush();
+  cur = name; sel = null; pending = null; undo = [];
+  L = await (await fetch("/api/labels/" + encodeURIComponent(name))).json();
+  img = new Image();
+  img.onload = () => { fit(); draw(); };
+  img.src = "/img/" + encodeURIComponent(name);
+  $("done").checked = !!L.done;
+  location.hash = encodeURIComponent(name);
+  status("");
+  loadList();
+  counts();
+}
+
+function fit() {
+  if (!img) return;
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  view.s = Math.min(w / img.width, h / img.height) * 0.97;
+  view.x = (w - img.width * view.s) / 2; view.y = (h - img.height * view.s) / 2;
+  draw();
+}
+
+function resize() {
+  const r = devicePixelRatio || 1;
+  cv.width = wrap.clientWidth * r; cv.height = wrap.clientHeight * r;
+  cv.style.width = wrap.clientWidth + "px"; cv.style.height = wrap.clientHeight + "px";
+  ctx.setTransform(r, 0, 0, r, 0, 0);
+  draw();
+}
+
+function counts() {
+  if (!L) return;
+  const o = (k) => L.openings.filter((x) => x.kind === k).length;
+  $("counts").textContent = `${L.walls.length} walls · ${o("door")} doors · ${o("window")} windows · ${L.texts.length} texts`;
+}
+
+function line(a, b, color, width, dash) {
+  const [x1, y1] = toScr(a), [x2, y2] = toScr(b);
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function ends(a, b, color) {
+  for (const p of [a, b]) {
+    const [x, y] = toScr(p);
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); ctx.stroke();
+  }
+}
+
+function label(t, isSel) {
+  const [x, y] = toScr(t.at);
+  ctx.font = "600 13px system-ui, sans-serif";
+  const w = ctx.measureText(t.text).width;
+  ctx.fillStyle = isSel ? "#fae8ff" : "rgba(255,255,255,.88)";
+  ctx.strokeStyle = COL.text; ctx.lineWidth = isSel ? 2.5 : 1.2;
+  ctx.beginPath(); ctx.roundRect(x - w / 2 - 5, y - 10, w + 10, 20, 4); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = COL.text; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(t.text, x, y + 0.5);
+}
+
+function draw() {
+  const w = wrap.clientWidth, h = wrap.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  if (!img || !img.complete) return;
+  ctx.imageSmoothingEnabled = view.s < 2;
+  ctx.drawImage(img, view.x, view.y, img.width * view.s, img.height * view.s);
+  if (hide || !L) return;
+  for (const wl of L.walls) line(wl.a, wl.b, sel === wl ? "#0b3d91" : "rgba(37,99,235,.75)", sel === wl ? 5 : 3);
+  for (const o of L.openings) line(o.a, o.b, COL[o.kind], sel === o ? 9 : 6);
+  for (const it of [...L.walls, ...L.openings]) if (sel === it || view.s > 1.2) ends(it.a, it.b, it.kind ? COL[it.kind] : COL.wall);
+  for (const t of L.texts) label(t, sel === t);
+  if (pending && mouse) line(pending.a, snapPoint(mouse.p, mouse.alt, pending.a), COL[pending.kind], pending.kind === "wall" ? 3 : 6, [6, 4]);
+  if (mouse && ["wall", "door", "window"].includes(tool) && !pan) {
+    const p = snapPoint(mouse.p, mouse.alt, pending && pending.a);
+    const [x, y] = toScr(p);
+    ctx.strokeStyle = COL[tool]; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.stroke();
+  }
+}
+
+// Snapping: to a mark's end, else onto a wall's line; the second point keeps to the axis when close to it.
+function snapPoint(p, alt, from, exclude = []) {
+  if (alt || !L) return p;
+  const r = SNAP / view.s;
+  let best = null, bd = r;
+  for (const it of [...L.walls, ...L.openings]) for (const q of [it.a, it.b]) {
+    const d = dist(p, q);
+    if (d < bd && q !== from && !exclude.includes(q)) { bd = d; best = q; }
+  }
+  if (best) return [...best];
+  let q = p;
+  if (from) {
+    const dx = p[0] - from[0], dy = p[1] - from[1], ang = Math.abs(Math.atan2(dy, dx)) * 180 / Math.PI;
+    if (ang < 7 || ang > 173) q = [p[0], from[1]];
+    else if (Math.abs(ang - 90) < 7) q = [from[0], p[1]];
+  }
+  bd = r;
+  let on = null;
+  for (const wl of L.walls) {
+    if (exclude.includes(wl.a) || exclude.includes(wl.b)) continue;  // the wall being dragged
+    const [d, s] = segDist(q, wl.a, wl.b);
+    if (d < bd) { bd = d; on = s; }
+  }
+  if (on && from) {  // keep the axis: move along it to meet the wall rather than jump off it
+    if (q[1] === from[1] && Math.abs(on[1] - q[1]) < 0.5) on = [on[0], q[1]];
+    if (q[0] === from[0] && Math.abs(on[0] - q[0]) < 0.5) on = [q[0], on[1]];
+  }
+  return on ? [round(on[0]), round(on[1])] : [round(q[0]), round(q[1])];
+}
+const round = (v) => Math.round(v * 10) / 10;
+
+function pick(p) {
+  const r = 8 / view.s;
+  for (const t of L.texts) {
+    const [x, y] = toScr(t.at); const [mx, my] = toScr(p);
+    ctx.font = "600 13px system-ui, sans-serif";
+    if (Math.abs(mx - x) < ctx.measureText(t.text).width / 2 + 6 && Math.abs(my - y) < 11) return t;
+  }
+  let best = null, bd = r;
+  for (const it of [...L.openings, ...L.walls]) {
+    const d = segDist(p, it.a, it.b)[0] - (it.kind ? 2 / view.s : 0);  // openings win over the wall under them
+    if (d < bd) { bd = d; best = it; }
+  }
+  return best;
+}
+
+// The end under the pointer, with every other end at the same spot: a corner moves as one.
+function grabEnd(p) {
+  const r = 8 / view.s;
+  const items = sel && sel.a ? [sel, ...L.walls, ...L.openings] : [...L.walls, ...L.openings];
+  for (const it of items) for (const k of ["a", "b"]) if (dist(p, it[k]) < r) {
+    const at = it[k], list = [];
+    for (const o of [...L.walls, ...L.openings]) for (const j of ["a", "b"]) if (dist(o[j], at) < 0.6) list.push({ it: o, k: j });
+    return { it, k, list };
+  }
+  return null;
+}
+
+function snapshot() { undo.push(JSON.stringify({ walls: L.walls, openings: L.openings, texts: L.texts })); if (undo.length > 200) undo.shift(); }
+function changed() { counts(); draw(); save(); }
+
+function save() {
+  clearTimeout(saveTimer);
+  status("…");
+  saveTimer = setTimeout(flush, 400);
+}
+async function flush() {
+  if (!saveTimer || !L) return;
+  clearTimeout(saveTimer); saveTimer = null;
+  const name = cur, body = JSON.stringify(L);
+  try {
+    const r = await fetch("/api/labels/" + encodeURIComponent(name), { method: "PUT", body });
+    status(r.ok ? "saved" : "NOT saved: " + r.status);
+    const p = plans.find((x) => x.name === name), li = [...$("plans").children].find((x) => x.title === name);
+    if (p && li) li.firstChild.className = "dot " + (L.done ? "done" : (L.walls.length || L.openings.length || L.texts.length) ? "started" : "");
+  } catch (e) { status("NOT saved: " + e); }
+}
+
+function setTool(t) {
+  tool = t; pending = null;
+  if (t !== "select") sel = null;
+  document.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
+  cv.style.cursor = t === "select" ? "default" : "crosshair";
+  draw();
+}
+
+cv.addEventListener("contextmenu", (e) => e.preventDefault());
+cv.addEventListener("mousedown", (e) => {
+  if (!L) return;
+  const p = toImg(e.offsetX, e.offsetY);
+  if (e.button === 1 || e.button === 2 || space) {
+    if (e.button === 2 && pending) { pending = null; draw(); return; }
+    pan = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+    return;
+  }
+  if (tool === "select") {
+    const g = grabEnd(p);
+    if (g) { snapshot(); drag = g; sel = g.it; draw(); return; }
+    const it = pick(p);
+    sel = it;
+    if (it && it.at) { snapshot(); drag = { it, k: "at", off: [it.at[0] - p[0], it.at[1] - p[1]] }; }
+    if (!it) pan = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    draw();
+    return;
+  }
+  if (tool === "text") {
+    const s = prompt("Text, as written on the plan:");
+    if (s && s.trim()) { snapshot(); L.texts.push({ text: s.trim(), at: [round(p[0]), round(p[1])] }); changed(); }
+    return;
+  }
+  const q = snapPoint(p, e.altKey, pending && pending.a);
+  if (!pending) { pending = { kind: tool, a: q }; draw(); return; }
+  if (dist(q, pending.a) < 2) return;
+  snapshot();
+  if (tool === "wall") { L.walls.push({ a: pending.a, b: q }); pending = { kind: "wall", a: q }; }
+  else { L.openings.push({ kind: tool, a: pending.a, b: q }); pending = null; }
+  changed();
+});
+window.addEventListener("mousemove", (e) => {
+  if (pan) {
+    view.x = pan.vx + e.clientX - pan.x; view.y = pan.vy + e.clientY - pan.y; draw(); return;
+  }
+  const r = cv.getBoundingClientRect();
+  mouse = { p: toImg(e.clientX - r.left, e.clientY - r.top), alt: e.altKey };
+  if (drag) {
+    if (drag.k === "at") drag.it.at = [round(mouse.p[0] + drag.off[0]), round(mouse.p[1] + drag.off[1])];
+    else {
+      const other = drag.it[drag.k === "a" ? "b" : "a"];
+      const q = e.altKey ? mouse.p.map(round) : snapPoint(mouse.p, false, other, drag.list.map((g) => g.it[g.k]));
+      for (const g of drag.list) g.it[g.k] = q;
+    }
+  }
+  draw();
+});
+window.addEventListener("mouseup", () => {
+  if (drag) { drag = null; changed(); }
+  pan = null;
+});
+cv.addEventListener("dblclick", (e) => {
+  if (tool !== "select" || !sel || !sel.at) return;
+  const s = prompt("Text:", sel.text);
+  if (s != null && s.trim()) { snapshot(); sel.text = s.trim(); changed(); }
+});
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const k = Math.exp(-e.deltaY * 0.0015), p = toImg(e.offsetX, e.offsetY);
+  view.s = Math.min(40, Math.max(0.05, view.s * k));
+  view.x = e.offsetX - p[0] * view.s; view.y = e.offsetY - p[1] * view.s;
+  draw();
+}, { passive: false });
+
+window.addEventListener("keydown", (e) => {
+  if (!L || e.target.tagName === "INPUT" && e.target.type !== "checkbox") return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === "z") {
+    e.preventDefault();
+    if (undo.length) { Object.assign(L, JSON.parse(undo.pop())); sel = null; pending = null; changed(); }
+    return;
+  }
+  if (e.ctrlKey || e.metaKey) return;
+  if (k === " ") { space = true; cv.style.cursor = "grab"; e.preventDefault(); return; }
+  if (k === "h") { hide = true; draw(); return; }
+  if (k === "escape") { pending = null; sel = null; draw(); return; }
+  if (k === "w") setTool("wall");
+  else if (k === "d") setTool("door");
+  else if (k === "v") setTool("window");
+  else if (k === "t") setTool("text");
+  else if (k === "s") setTool("select");
+  else if ((k === "delete" || k === "backspace") && sel) {
+    snapshot();
+    for (const arr of [L.walls, L.openings, L.texts]) { const i = arr.indexOf(sel); if (i >= 0) arr.splice(i, 1); }
+    sel = null; changed();
+  } else if (k === "tab" && sel && sel.kind) {
+    e.preventDefault(); snapshot(); sel.kind = sel.kind === "door" ? "window" : "door"; changed();
+  } else if (k === "f") fit();
+});
+window.addEventListener("keyup", (e) => {
+  if (e.key === " ") { space = false; cv.style.cursor = tool === "select" ? "default" : "crosshair"; }
+  if (e.key.toLowerCase() === "h") { hide = false; draw(); }
+});
+
+document.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+$("fit").onclick = fit;
+$("done").onchange = () => { L.done = $("done").checked; save(); flush(); };
+$("prefill").onclick = async () => {
+  if (!cur) return;
+  if ((L.walls.length || L.openings.length || L.texts.length) &&
+      !confirm("Replace your marks on this plan with the converter's result?")) return;
+  const name = cur;
+  status("running the converter…");
+  const r = await fetch("/api/detect/" + encodeURIComponent(name), { method: "POST" });
+  const d = await r.json();
+  if (!r.ok) { status("converter failed: " + (d.error || r.status)); return; }
+  if (cur !== name) return;
+  snapshot();
+  Object.assign(L, { walls: d.walls, openings: d.openings, texts: d.texts });
+  status("converter's result loaded: check every mark");
+  changed();
+};
+window.addEventListener("resize", resize);
+window.addEventListener("beforeunload", flush);
+
+(async () => {
+  resize(); setTool("wall");
+  await loadList();
+  const want = decodeURIComponent(location.hash.slice(1));
+  if (plans.length) open(plans.find((p) => p.name === want) ? want : plans[0].name);
+})();
+</script>
+</body>
+</html>
