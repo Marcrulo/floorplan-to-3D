@@ -167,13 +167,48 @@ EDC-90256a6e finds 1 of 15 doors. Two causes:
 - About 9 doors: the walls beside them are thin lines (the kitchen walls, the short stubs at doorways), not in
   the wall mask, so there is no gap to look in. The same thin-line wall style as Marcus Bolig (step 3).
 
+### 7. Thomas Nielsen's answer key (2026-12-12)
+
+Thomas Nielsen-13da53a1 was first scored at doors 7/7 +1, windows 6/7, texts 4/9 +2.
+
+- Done (`969c44f`): the false door was a slanted "gap" from the Bryggers door's jamb (a short wall's free end) to
+  the far end of the Bad wall beside the door's swing, holding the Bryggers door's own arc turned 14°. A gap
+  must now lie ahead of or beside each free end (`BEHIND_COS`). Also removed false slanted doors on EDC-90256a6e,
+  John Frandsen-7497b219 and Mæglerhuset-9840f481. Doors 7/7.
+- Done (`e0a4c28`): the room "ers/Bryggers". The cleaned OCR pass read "B" and "ers" inside the raw pass's
+  "Bryggers", and the passes were merged by IoU only. A reading mostly inside another is now the same text, and a
+  fairly sure whole word (conf ≥ 60) beats its pieces, however sure (home.dk's "4" at 92 inside "4,66m" at 73).
+  Texts 5/9 +1.
+- Still open there: `Køkken` is written vertically and not read; `Stue` and `Spisestue` are one room in the
+  output (a glass partition with no wall), while the key names them apart; the terrace is closed on one side
+  by a thin line only, so it is no room and its window (1733,1904) is missed.
+
+### 8. Rooms that leak to the outside (Gaarsdahl, home.dk)
+
+Most missed texts on the keys are room names that OCR reads but that land in no room, because the room's
+free space reaches the image border through an exterior opening that was never bridged. home-36b6d44e:
+`ENTRÉ`, `STUE`, `KØKKEN`, `ALTAN` all outside; Gaarsdahl-b2bbdbe5: `Køkken`, `Entré`, `Bad`.
+
+Tried and set aside (patch in `plans/patches/2026-12-12-corner-blocks-as-L.patch`, not committed): a square
+block of wall at a corner (home-36b6d44e's pillars beside the Stue's door and window, Gaarsdahl's block under
+the kitchen window) skeletonises to a fat diagonal (thickness 68-81 px against walls of 19). The patch turns
+such a diagonal into an L that continues the neighbouring wall, where the block fills the triangle between
+them (a real slanted wall leaves it as room), then snaps the L's free leg to the wall end across the gap. On
+the keys it is not a net win: Mæglerhuset-14e1547f gains a window and loses a false door, but home-36b6d44e
+loses a true door and Mæglerhuset-9840f481 a door and a room. Where the leg goes matters. Centring it on the
+block found Gaarsdahl's kitchen window; the skeleton's end did not. home-36b6d44e's left window is still
+missed either way, because its glazing (x 326-347) lies in the outer third of a 72 px pillar and
+`_glazing` only looks within one standard wall thickness of the centre line. Next: let the glazing band
+follow the end walls' own thickness, then retry the patch.
+
 ## Answer keys
 
 `tools/label_plans.py` serves a page at http://127.0.0.1:8765 for marking a sample plan's walls (centre lines,
 drawn through openings), doors and windows (the clear gap between wall faces), and texts (room names and floor
 titles only, not measurements or small marks such as `op`, `ned`, `OPV`). Labels go to `plans/samples/labels/`.
 `tools/sample_plans.py run` scores every plan whose key is marked done. Keys so far: EDC-90256a6e,
-Gaarsdahl-b2bbdbe5, Mæglerhuset-14e1547f, home-36b6d44e.
+EDC-ecd993ec, Ejendomsmæglerfirmaet_Thomas_Nielsen-13da53a1, Gaarsdahl-b2bbdbe5, Mæglerhuset-14e1547f,
+home-36b6d44e.
 
 ## Rules learned the hard way
 
