@@ -418,10 +418,15 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
         sin_w = math.sin(math.radians(WINDOW_ALIGN_DEG))
         leaf_ok = any(abs(o[0] * u[0] + o[1] * u[1]) >= cos_w or abs(o[0] * u[0] + o[1] * u[1]) <= sin_w
                       for o in na.dirs + nb.dirs)
-        c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok, lines, tw)
+        # and only for a gap one leaf can close: a straight line from the end of a wider gap is some other line
+        # (home-36b6d44e: a 1.9 m "door" across its Entré)
+        leaf_max = DOUBLE_DOOR_MIN_W * px_per_m
+        c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok and L <= leaf_max,
+                      lines, tw)
         if c and c[0] == "window":
             cands += _split_at_piers(solid, _Cand(a, b, fa, fb, c[0], c[1]), t, px_per_m, lambda pa, pb: _classify(
-                thin, ink, solid, pa, pb, t, True, math.dist(pa, pb) <= MAX_DOOR_W * px_per_m, leaf_ok, lines, tw))
+                thin, ink, solid, pa, pb, t, True, math.dist(pa, pb) <= MAX_DOOR_W * px_per_m,
+                leaf_ok and math.dist(pa, pb) <= leaf_max, lines, tw))
         elif c:
             cands.append(_Cand(a, b, fa, fb, c[0], c[1]))
 
