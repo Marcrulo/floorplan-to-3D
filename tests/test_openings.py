@@ -232,3 +232,14 @@ def test_door_beside_a_window_past_a_thin_pier():  # home.dk: a balcony door, a 
     mask, t = wall_mask(g)
     _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, plan.px_per_m)
     assert sorted(o.kind for o in ops if o.center[1] > y - 20) == ["door", "window"]
+
+
+def test_glazing_sees_a_one_pixel_line_in_the_middle():
+    # Mæglerhuset: window lines 1 px wide, one on the wall's centre line. Whole-pixel steps from -t/2 sat on
+    # half pixels, and rounding half to even stepped over the line on both sides.
+    import numpy as np
+    from floorplan.openings import _glazing
+    ink = np.zeros((30, 120), bool)
+    ink[13, 10:100] = True
+    solid = np.zeros_like(ink)
+    assert _glazing(ink, solid, (10.0, 13.0), (100.0, 13.0), 11.0)[0] == 1

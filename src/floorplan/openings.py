@@ -186,7 +186,8 @@ def _glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> tu
     n = (-u[1], u[0])
     ss = np.linspace(0.1, 0.9, max(10, int(0.8 * L)))
     lines, run, widest, prev = 0, 0, 0, False
-    for k in np.arange(-t / 2 - 2, t / 2 + 2.5, 1.0):
+    # Half-pixel steps: whole-pixel steps from a half-pixel start round past a 1 px line (round half to even).
+    for k in np.arange(-t / 2 - 2, t / 2 + 2.25, 0.5):
         pts = [(fa[0] + u[0] * s * L + n[0] * k, fa[1] + u[1] * s * L + n[1] * k) for s in ss]
         on = np.mean([_inside(ink, *q) for q in pts]) >= 0.6
         if on and not prev:
@@ -194,7 +195,7 @@ def _glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> tu
         run = run + 1 if on and np.mean([_inside(solid, *q) for q in pts]) < 0.6 else 0
         widest = max(widest, run)
         prev = on
-    return lines, widest >= max(3, 0.25 * t)
+    return lines, widest * 0.5 >= max(3, 0.25 * t)
 
 
 def _window_glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> bool:
