@@ -28,6 +28,7 @@ SWING_MAX_INK = 0.08  # share of a door's swing other strokes may cover
 INK = 200  # strokes: door arcs and leaves are drawn as light as grey ~165 (EDC)
 DARK_INK = 160
 BEHIND_COS = 0.5  # a gap pointing more than 120° away from a free end's direction runs back along its wall
+PIER_MIN_PX = 3
 ANCHOR_FACTOR = 1.5  # max distance (in wall thicknesses) from anchoring node to the opening edge
 TEXT_MIN_CONF = 60  # words this sure, of two or more letters or digits, are text, never a door's strokes
 
@@ -238,6 +239,48 @@ def _glazed_split(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float,
     return None
 
 
+def _piers(solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> list[tuple[float, float]]:
+    """Solid runs crossing the whole wall band inside a gap, as (start, end) in pixels from fa: piers between
+    windows that are too thin for the wall mask."""
+    L = math.dist(fa, fb)
+    u = ((fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L)
+    n = (-u[1], u[0])
+    ks = np.arange(-t / 2 + 2, t / 2 - 1, 1.0)
+    across = [np.mean([_inside(solid, fa[0] + u[0] * d + n[0] * k, fa[1] + u[1] * d + n[1] * k) for k in ks]) >= 0.8
+              for d in range(int(L) + 1)]
+    runs, start = [], None
+    for d, on in enumerate(across + [False]):
+        if on and start is None:
+            start = d
+        elif not on and start is not None:
+            if d - start >= PIER_MIN_PX and start > 2 and d < L - 2:
+                runs.append((float(start), float(d - 1)))
+            start = None
+    return runs
+
+
+def _split_at_piers(solid: np.ndarray, c: _Cand, t: float, px_per_m: float, classify) -> list[_Cand]:
+    """A window candidate as the openings its piers separate, each classified on its own (a door often sits
+    beside a window, a pier between them), or as it is if a piece is no opening."""
+    piers = _piers(solid, c.fa, c.fb, t)
+    if not piers:
+        return [c]
+    L = math.dist(c.fa, c.fb)
+    u = ((c.fb[0] - c.fa[0]) / L, (c.fb[1] - c.fa[1]) / L)
+    at = lambda d: (c.fa[0] + u[0] * d, c.fa[1] + u[1] * d)  # noqa: E731
+    cuts = [0.0] + [v for p in piers for v in p] + [L]
+    pieces = [(cuts[i], cuts[i + 1]) for i in range(0, len(cuts), 2)]
+    if any(e - s < MIN_WINDOW_W * px_per_m for s, e in pieces):
+        return [c]
+    kinds = [classify(at(s), at(e)) for s, e in pieces]
+    if not all(kinds):
+        return [c]
+    # the bridges meet in the pier's middle, so they close the wall (the pier is not in the mask)
+    mids = [(p[0] + p[1]) / 2 for p in piers]
+    return [_Cand(c.a if i == 0 else at(mids[i - 1]), c.b if i == len(pieces) - 1 else at(mids[i]), at(s), at(e),
+                  k[0], c.score) for i, ((s, e), k) in enumerate(zip(pieces, kinds))]
+
+
 def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float, window_ok: bool,
               door_ok: bool, leaf_ok: bool = True, strokes: np.ndarray | None = None) -> tuple[str, float] | None:
     if not door_ok:
@@ -369,7 +412,10 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
         leaf_ok = any(abs(o[0] * u[0] + o[1] * u[1]) >= cos_w or abs(o[0] * u[0] + o[1] * u[1]) <= sin_w
                       for o in na.dirs + nb.dirs)
         c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok, lines)
-        if c:
+        if c and c[0] == "window":
+            cands += _split_at_piers(solid, _Cand(a, b, fa, fb, c[0], c[1]), t, px_per_m, lambda pa, pb: _classify(
+                thin, ink, solid, pa, pb, t, True, math.dist(pa, pb) <= MAX_DOOR_W * px_per_m, leaf_ok, lines))
+        elif c:
             cands.append(_Cand(a, b, fa, fb, c[0], c[1]))
 
     # Keep the best candidate where several describe the same opening.

@@ -206,3 +206,29 @@ def test_no_gap_back_along_a_wall(monkeypatch):
     monkeypatch.setattr(O, "BEHIND_COS", 2.0)  # without the rule the slanted gap is a door too
     _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, plan.px_per_m)
     assert len(ops) == 2
+
+
+def test_windows_either_side_of_a_thin_pier():
+    # Thomas Nielsen: two windows in one wall, between them a pier too thin to be in the wall mask.
+    from synth import to_px
+    plan = replace(BOX_PLAN, doors=[], labels=[], windows=[((0.8, 4.0), (2.4, 4.0))])
+    img = render(plan)
+    x, y = map(round, to_px(plan, (1.6, 4.0)))
+    cv2.rectangle(img, (x - 3, y - 7), (x + 3, y + 7), (0, 0, 0), -1)
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    mask, t = wall_mask(g)
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, plan.px_per_m)
+    wins = sorted((round(o.center[0]), round(o.width)) for o in ops if o.kind == "window")
+    assert len(wins) == 2 and all(abs(w - 77) <= 6 for _, w in wins)  # 0.8 m each, less half a wall and the pier
+
+
+def test_door_beside_a_window_past_a_thin_pier():  # home.dk: a balcony door, a pier, then a window
+    from synth import to_px
+    plan = replace(BOX_PLAN, doors=[((3.1, 4.0), (2.2, 4.0), "single")], labels=[], windows=[((1.0, 4.0), (2.2, 4.0))])
+    img = render(plan)
+    x, y = map(round, to_px(plan, (2.2, 4.0)))
+    cv2.rectangle(img, (x - 3, y - 7), (x + 3, y + 7), (0, 0, 0), -1)
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    mask, t = wall_mask(g)
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, plan.px_per_m)
+    assert sorted(o.kind for o in ops if o.center[1] > y - 20) == ["door", "window"]
