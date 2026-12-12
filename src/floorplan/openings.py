@@ -283,9 +283,12 @@ def _split_at_piers(solid: np.ndarray, c: _Cand, t: float, px_per_m: float, clas
 
 
 def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float, window_ok: bool,
-              door_ok: bool, leaf_ok: bool = True, strokes: np.ndarray | None = None) -> tuple[str, float] | None:
+              door_ok: bool, leaf_ok: bool = True, strokes: np.ndarray | None = None,
+              band: float | None = None) -> tuple[str, float] | None:
+    """band: the thickness of the wall the gap is in, where glazing is looked for (default t)."""
+    bt = band or t
     if not door_ok:
-        return ("window", 0.5) if window_ok and _window_glazing(ink, solid, fa, fb, t) else None
+        return ("window", 0.5) if window_ok and _window_glazing(ink, solid, fa, fb, bt) else None
     L = math.dist(fa, fb)
     u = ((fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L)
     best: tuple[str, float] | None = None
@@ -311,8 +314,8 @@ def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: 
                     _swing_ink(strokes, hb, rrb, (-u[0], -u[1]), n, t)) <= SWING_MAX_INK):
                 best = ("double_door", min(ra, rb) / 90)
     if best is None and window_ok:
-        lines, band = _glazing(ink, solid, fa, fb, t)
-        if lines >= 2 or band:
+        lines, glazed_band = _glazing(ink, solid, fa, fb, bt)
+        if lines >= 2 or glazed_band:
             best = ("window", 0.5)
         elif lines == 1:
             # One line along a gap in a straight wall: a sliding door's double arrow (Fortvej's wardrobe), or a
@@ -368,6 +371,7 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
     thin = cv2.dilate(strokes.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
     nodes = _nodes(walls)
     keys = list(nodes)
+    thick = {w.id: w.thickness for w in walls}
 
     pairs = [(nodes[keys[i]], nodes[keys[j]]) for i in range(len(keys)) for j in range(i + 1, len(keys))]
     pairs += _side_pairs(mask, nodes, t, MAX_WINDOW_W * px_per_m + 2 * t)
@@ -396,7 +400,9 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
         # the outer wall, not a free end, is the one that points at the gap.
         window_ok = (any(o[0] * u[0] + o[1] * u[1] >= cos_w for o in na.dirs)
                      and any(-(o[0] * u[0] + o[1] * u[1]) >= cos_w for o in nb.dirs))
-        split = _glazed_split(ink, solid, fa, fb, t, px_per_m) if window_ok else None
+        # glazing spans the wall the gap is in, which may be thicker than most (outer walls)
+        tw = max([t] + [thick[wid] for wid, _ in na.walls + nb.walls])
+        split = _glazed_split(ink, solid, fa, fb, tw, px_per_m) if window_ok else None
         if split is not None:
             frac, window_first = split
             p = (fa[0] + (fb[0] - fa[0]) * frac, fa[1] + (fb[1] - fa[1]) * frac)
@@ -412,10 +418,10 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
         sin_w = math.sin(math.radians(WINDOW_ALIGN_DEG))
         leaf_ok = any(abs(o[0] * u[0] + o[1] * u[1]) >= cos_w or abs(o[0] * u[0] + o[1] * u[1]) <= sin_w
                       for o in na.dirs + nb.dirs)
-        c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok, lines)
+        c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok, lines, tw)
         if c and c[0] == "window":
             cands += _split_at_piers(solid, _Cand(a, b, fa, fb, c[0], c[1]), t, px_per_m, lambda pa, pb: _classify(
-                thin, ink, solid, pa, pb, t, True, math.dist(pa, pb) <= MAX_DOOR_W * px_per_m, leaf_ok, lines))
+                thin, ink, solid, pa, pb, t, True, math.dist(pa, pb) <= MAX_DOOR_W * px_per_m, leaf_ok, lines, tw))
         elif c:
             cands.append(_Cand(a, b, fa, fb, c[0], c[1]))
 
