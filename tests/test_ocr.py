@@ -43,9 +43,9 @@ def test_read_words_reference_image():
 
 
 def test_common_danish_room_names_kept():
-    W = lambda t, c=90: Word(t, (0, 0, 40, 20), c)  # noqa: E731
-    names = [w.text for w in parse_labels([W("WC"), W("Bad/WC"), W("Køkken/alrum"), W("Bryggers"), W("Gæste-WC"),
-                                           W("op"), W("Sy", 50), W("/"), W("H")]).names]
+    words = ["WC", "Bad/WC", "Køkken/alrum", "Bryggers", "Gæste-WC", "op", "Sy", "/", "H"]
+    names = [w.text for w in parse_labels([Word(t, (200 * i, 0, 40, 20), 50 if t == "Sy" else 90)
+                                           for i, t in enumerate(words)]).names]
     assert names == ["WC", "Bad/WC", "Køkken/alrum", "Bryggers", "Gæste-WC"]
 
 
@@ -104,3 +104,15 @@ def test_room_size_pairs():  # home.dk writes each room's size once, in its midd
         lab = parse_labels(words)
         assert [(a, b) for a, b, _ in lab.pairs] == [pair], words
         assert lab.lengths == [], words
+
+
+def test_room_names_of_several_words_are_one_name():
+    # EDC writes "Værelse med / lille køkken" on two lines; Thomas Nielsen "Teknik Rum" on one.
+    W = lambda t, x, y, w, h=28: Word(t, (x, y, w, h), 96)  # noqa: E731
+    lab = parse_labels([W("Værelse", 1104, 858, 135), W("med", 1252, 858, 67), W("lille", 1114, 899, 49),
+                        W("køkken", 1177, 899, 113), W("Soveværelse", 1139, 483, 210),
+                        W("Teknik", 472, 443, 36, 9), W("Rum", 512, 443, 25, 9), W("Stue", 686, 449, 72),
+                        W("ned", 812, 1046, 56)])
+    assert sorted(w.text for w in lab.names) == ["Soveværelse", "Stue", "Teknik Rum", "Værelse med lille køkken"]
+    vm = next(w for w in lab.names if w.text.startswith("Værelse"))
+    assert vm.box == (1104, 858, 1319 - 1104, 927 - 858)

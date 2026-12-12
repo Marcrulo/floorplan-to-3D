@@ -36,6 +36,9 @@ TEXT_INK = 200
 NAME_MIN_CONF = 60
 SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
 CONTAINED = 0.6  # a word this much inside another reading is a piece of it
+NOT_NAMES = {"NED"}  # stair marks ("op" is too short already)
+PHRASE_GAP = 1.0  # words of one name: at most this many letter heights apart on a line
+LINE_GAP = 0.6  # ... or on the next line, at most this many letter heights below
 
 
 # A room's size written once in its middle (home.dk): "3,23 m x 4,10 m", often read as "323mx410m" or split
@@ -210,5 +213,49 @@ def parse_labels(words: list[Word]) -> Labels:
         else:
             lengths.append((value, w))
     names = [w for w in words if _is_room_name(w.text) and w.conf >= NAME_MIN_CONF
-             and w.text.rstrip(":").upper() not in HEIGHT_WORDS]
-    return Labels(lengths, height, names, pairs)
+             and w.text.rstrip(":").upper() not in HEIGHT_WORDS | NOT_NAMES]
+    return Labels(lengths, height, _phrases(names), pairs)
+
+
+def _phrases(names: list[Word]) -> list[Word]:
+    """Name words written together as one name ("Teknik Rum", EDC's "Værelse med" over "lille køkken"): side by
+    side a word space apart, or on the next line right below, overlapping it. One Word each, read line by line."""
+    def together(a: Word, b: Word) -> bool:
+        (ax, ay, aw, ah), (bx, by, bw, bh) = a.box, b.box
+        h = max(ah, bh)
+        if abs(a.center[1] - b.center[1]) < h / 2:  # one line
+            return max(bx - (ax + aw), ax - (bx + bw)) <= PHRASE_GAP * h
+        gap = max(by - (ay + ah), ay - (by + bh))
+        return 0 <= gap <= LINE_GAP * h and min(ax + aw, bx + bw) > max(ax, bx)
+
+    uf = list(range(len(names)))
+
+    def find(i: int) -> int:
+        while uf[i] != i:
+            uf[i] = uf[uf[i]]
+            i = uf[i]
+        return i
+
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            if together(names[i], names[j]):
+                uf[find(i)] = find(j)
+    groups: dict[int, list[Word]] = {}
+    for i, w in enumerate(names):
+        groups.setdefault(find(i), []).append(w)
+    out = []
+    for g in groups.values():
+        if len(g) == 1:
+            out.append(g[0])
+            continue
+        lines: list[list[Word]] = []
+        for w in sorted(g, key=lambda w: w.center[1]):
+            if lines and abs(lines[-1][0].center[1] - w.center[1]) < max(lines[-1][0].box[3], w.box[3]) / 2:
+                lines[-1].append(w)
+            else:
+                lines.append([w])
+        text = " ".join(w.text for line in lines for w in sorted(line, key=lambda w: w.box[0]))
+        x0, y0 = min(w.box[0] for w in g), min(w.box[1] for w in g)
+        x1, y1 = max(w.box[0] + w.box[2] for w in g), max(w.box[1] + w.box[3] for w in g)
+        out.append(Word(text, (x0, y0, x1 - x0, y1 - y0), min(w.conf for w in g)))
+    return out
