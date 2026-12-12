@@ -15,6 +15,10 @@ SNAP_DEG = 3.0
 GAP_FACTOR = 20.0  # openings are at most ~20 wall thicknesses wide (2.6 m / 0.15 m)
 SNAP_PX = 2.0
 KINK_FACTOR = 0.75  # bends deviating less than this many thicknesses from straight are skeleton noise
+BLOCK_DEG = (20.0, 70.0)  # a segment this far from both axes may be the skeleton of a square block of wall
+BLOCK_PARALLEL_DEG = 10.0
+BLOCK_MIN_T = 2.0  # a block's diagonal measures this many wall thicknesses across (68-81 px at t = 19)
+BLOCK_SOLID = 0.9  # share of the triangle between diagonal and L that must be wall to read a block
 
 _NB = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)]
 
@@ -153,6 +157,62 @@ def _thickness(mask: np.ndarray, p: Pt, q: Pt, t: float) -> float:
     return float(np.median(widths)) if widths else t
 
 
+def _inside(mask: np.ndarray, x: float, y: float) -> bool:
+    xi, yi = int(round(x)), int(round(y))
+    return 0 <= yi < mask.shape[0] and 0 <= xi < mask.shape[1] and bool(mask[yi, xi])
+
+
+def _solid(mask: np.ndarray, p: list[float], e: list[float], q: list[float]) -> float:
+    """Share of the triangle p, e, q that is wall."""
+    pts = [(p[0] * (1 - i - j) + e[0] * i + q[0] * j, p[1] * (1 - i - j) + e[1] * i + q[1] * j)
+           for i in np.linspace(0, 1, 11) for j in np.linspace(0, 1, 11) if i + j <= 1]
+    return sum(_inside(mask, x, y) for x, y in pts) / len(pts)
+
+
+def _square_blocks(mask: np.ndarray, nodes: dict[int, list[float]], segs: list[tuple[int, int]],
+                  t: float) -> list[tuple[int, int]]:
+    """A square block of wall at a corner (home.dk's pillars beside a window) skeletonises to a fat diagonal,
+    and the window beside it then lines up with no wall. Where the block fills the triangle between the diagonal
+    and an L through its corner that continues a neighbouring wall, the diagonal becomes that L. A real slanted
+    wall leaves that triangle as room."""
+    inc: dict[int, list[tuple[int, int]]] = {}
+    for sg in segs:
+        inc.setdefault(sg[0], []).append(sg)
+        inc.setdefault(sg[1], []).append(sg)
+
+    def parallel(n: int, s: tuple[int, int], e: list[float]) -> bool:
+        """Whether the leg from node n to e continues one of n's other walls."""
+        for o in inc[n]:
+            if o == s:
+                continue
+            m = o[1] if o[0] == n else o[0]
+            d = abs(_angle_deg(nodes[n], nodes[m]) - _angle_deg(nodes[n], e)) % 180
+            if min(d, 180 - d) < BLOCK_PARALLEL_DEG:
+                return True
+        return False
+
+    out = []
+    for s in segs:
+        a, b = s
+        p, q = nodes[a], nodes[b]
+        ang = abs(_angle_deg(p, q)) % 90
+        if not BLOCK_DEG[0] <= ang <= BLOCK_DEG[1] or _thickness(mask, tuple(p), tuple(q), t) < BLOCK_MIN_T * t:
+            out.append(s)
+            continue
+        best, best_score = None, 0
+        for e in ([q[0], p[1]], [p[0], q[1]]):
+            score = parallel(a, s, e) + parallel(b, s, e)
+            if score > best_score and _solid(mask, p, e, q) >= BLOCK_SOLID:
+                best, best_score = e, score
+        if best is None:
+            out.append(s)
+            continue
+        k = max(nodes) + 1
+        nodes[k] = best
+        out += [tuple(sorted((a, k))), tuple(sorted((k, b)))]
+    return out
+
+
 def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
     t = thickness
     skel = skeletonize(mask.astype(bool))
@@ -249,6 +309,10 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
     dissolve(KINK_FACTOR * t)
     snap()
     dissolve(0.5)
+    blocks = len(segs)
+    segs = _square_blocks(mask, nodes, segs, t)
+    if len(segs) > blocks:  # an L's free leg lines up with the wall end across its gap
+        snap()
 
     thick = {s: _thickness(mask, tuple(nodes[s[0]]), tuple(nodes[s[1]]), t) for s in segs}
 
@@ -263,8 +327,12 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
             return (p[0], p[1])
         o = nodes[s[1] if s[0] == n else s[0]]
         L = math.dist(p, o) or 1.0
-        e = thick[s] / 2  # free end: extend from the skeleton end to the wall face
-        return (p[0] + (p[0] - o[0]) / L * e, p[1] + (p[1] - o[1]) / L * e)
+        ux, uy = (p[0] - o[0]) / L, (p[1] - o[1]) / L
+        # free end: extend from the skeleton end to the wall face, which is half a wall away, or nearer where
+        # the wall is a block measured across its long side
+        face = next((k for k in range(int(thick[s] / 2) + 1) if not _inside(mask, p[0] + ux * k, p[1] + uy * k)), None)
+        e = thick[s] / 2 if face is None else max(face - 0.5, 0.0)
+        return (p[0] + ux * e, p[1] + uy * e)
 
     segs.sort(key=lambda s: (min(nodes[s[0]][1], nodes[s[1]][1]), min(nodes[s[0]][0], nodes[s[1]][0])))
     wid = {s: f"w{i}" for i, s in enumerate(segs)}

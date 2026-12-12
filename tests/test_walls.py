@@ -71,3 +71,24 @@ def test_wall_pieces_across_a_gap_share_their_line():
     mask, t = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     left = [w for w in vectorize_walls(mask, t) if w.start[0] == w.end[0] and w.start[0] < x0 + 20]
     assert len(left) == 2 and left[0].start[0] == left[1].start[0]
+
+
+def test_corner_block_becomes_an_l():
+    # home.dk: square blocks of wall at the corners beside a window skeletonise to fat diagonals; the window
+    # between them then lines up with no wall.
+    import numpy as np
+    plan = SynthPlan(walls=[((0, 0), (6, 0)), ((6, 0), (6, 4)), ((6, 4), (0, 4)), ((0, 4), (0, 3.4)), ((0, 0.6), (0, 0))],
+                     doors=[], windows=[], labels=[], px_per_m=100)
+    img = render(plan)
+    for a, b in (((0, 0), (0.6, 0.6)), ((0, 3.4), (0.6, 4))):
+        pa, pb = to_px(plan, a), to_px(plan, b)
+        cv2.rectangle(img, (round(pa[0]) - 7, round(pa[1]) - 7),
+                      (round(pb[0]), round(pb[1]) + (7 if b[1] == 4 else 0)), (0, 0, 0), -1)
+    mask, t = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    walls = vectorize_walls(mask, t)
+    assert all(w.start[0] == w.end[0] or w.start[1] == w.end[1] for w in walls)  # no diagonals
+    ends = [p for w in walls for p in (w.start, w.end)
+            if sum(math.dist(p, q) < 1 for v in walls for q in (v.start, v.end)) == 1]
+    assert len(ends) == 2  # the two free ends face each other across the gap, near enough for a window
+    (x0, y0), (x1, y1) = ends
+    assert abs(x0 - x1) < abs(y0 - y1) * math.tan(math.radians(20))
