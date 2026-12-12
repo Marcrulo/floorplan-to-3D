@@ -9,6 +9,7 @@ import numpy as np
 
 from floorplan.image import DARK
 from floorplan.model import Opening, Pt, Wall
+from floorplan.ocr import Word
 
 MIN_W, MAX_DOOR_W, MAX_WINDOW_W = 0.5, 2.6, 3.6  # metres; patio windows are wider than any door
 MIN_WINDOW_W = 0.3  # metres; a window sharing its gap with a door
@@ -25,6 +26,7 @@ LEAF_DEG = (30, 75)
 LEAF_ARC_MIN_DEG = 15.0
 INK = 160
 ANCHOR_FACTOR = 1.5  # max distance (in wall thicknesses) from anchoring node to the opening edge
+TEXT_MIN_CONF = 60  # words this sure, of two or more letters or digits, are text, never a door's strokes
 
 
 @dataclass
@@ -150,10 +152,10 @@ def _leaf(thin: np.ndarray, h: Pt, L: float, u: Pt, n: Pt, t: float) -> float | 
     return best
 
 
-def _window_glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> bool:
-    """Whether the gap is drawn as glazing: ink running its whole length inside the wall band, as two or more
-    thin lines (black plans) or as a band (home.dk draws a grey band over half the wall). A band as dark as the
-    walls is a thin wall piece, not glazing."""
+def _glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> tuple[int, bool]:
+    """Ink running the gap's whole length inside the wall band: (how many separate lines, whether a band).
+
+    A band as dark as the walls is a thin wall piece, not glazing."""
     L = math.dist(fa, fb)
     u = ((fb[0] - fa[0]) / L, (fb[1] - fa[1]) / L)
     n = (-u[1], u[0])
@@ -167,7 +169,14 @@ def _window_glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float
         run = run + 1 if on and np.mean([_inside(solid, *q) for q in pts]) < 0.6 else 0
         widest = max(widest, run)
         prev = on
-    return lines >= 2 or widest >= max(3, 0.25 * t)
+    return lines, widest >= max(3, 0.25 * t)
+
+
+def _window_glazing(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float) -> bool:
+    """Whether the gap is drawn as glazing: two or more thin lines (black plans) or a band (home.dk draws a grey
+    band over half the wall)."""
+    lines, band = _glazing(ink, solid, fa, fb, t)
+    return lines >= 2 or band
 
 
 def _glazed_split(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float,
@@ -225,13 +234,36 @@ def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: 
             rb = _best_arc(thin, fb, L / 2, (-u[0], -u[1]), n, t)
             if min(ra, rb) >= ARC_MIN_DEG:
                 best = ("double_door", min(ra, rb) / 90)
-    if best is None and window_ok and _window_glazing(ink, solid, fa, fb, t):
-        best = ("window", 0.5)
+    if best is None and window_ok:
+        lines, band = _glazing(ink, solid, fa, fb, t)
+        if lines >= 2 or band:
+            best = ("window", 0.5)
+        elif lines == 1:
+            # One line along a gap in a straight wall: a sliding door's double arrow (Fortvej's wardrobe), or a
+            # window drawn as a single line. Which one depends on the side of the house; see detect_openings.
+            best = ("single_line", 0.4)
     return best
 
 
+def _without_text(strokes: np.ndarray, words: list[Word]) -> np.ndarray:
+    """strokes without the glyphs of words read on the plan: ink pieces lying wholly inside a word's box. A door
+    arc running through a label's box reaches outside it and stays."""
+    boxes = np.array([w.box for w in words if w.conf >= TEXT_MIN_CONF and sum(c.isalnum() for c in w.text) >= 2])
+    if not boxes.size:
+        return strokes
+    n, lab, st, _ = cv2.connectedComponentsWithStats(strokes.astype(np.uint8), connectivity=8)
+    x, y = st[1:, cv2.CC_STAT_LEFT, None], st[1:, cv2.CC_STAT_TOP, None]
+    x1, y1 = x + st[1:, cv2.CC_STAT_WIDTH, None], y + st[1:, cv2.CC_STAT_HEIGHT, None]
+    bx, by, bw, bh = (boxes[:, i] for i in range(4))
+    glyph = ((x >= bx - 2) & (y >= by - 2) & (x1 <= bx + bw + 2) & (y1 <= by + bh + 2)).any(axis=1)
+    keep = np.concatenate([[False], ~glyph])
+    return keep[lab]
+
+
 def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thickness: float,
-                    px_per_m: float) -> tuple[list[Wall], list[Opening]]:
+                    px_per_m: float, words: list[Word] = ()) -> tuple[list[Wall], list[Opening]]:
+    """Openings in the gaps between wall ends. words: text read on the plan, which is never a door's strokes
+    (a measurement beside a gap once passed for a door leaf)."""
     t = thickness
     near_wall = cv2.dilate(mask.astype(np.uint8), np.ones((int(t // 2) * 2 + 5,) * 2, np.uint8)).astype(bool)
     ink = (gray < INK) & ~mask
@@ -240,7 +272,8 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
     k = max(7, round(0.6 * t))  # leaves are drawn up to ~0.4 t thick; counters are much wider
     filled = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN,
                               cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(bool)
-    thin = cv2.dilate((ink & ~filled & ~near_wall).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    thin = cv2.dilate(_without_text(ink & ~filled & ~near_wall, words).astype(np.uint8),
+                      np.ones((5, 5), np.uint8)).astype(bool)
     nodes = _nodes(walls)
     keys = list(nodes)
 
@@ -328,6 +361,8 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
             elif not (0 <= y < lab.shape[0] and 0 <= x < lab.shape[1]):
                 ext = True
         kind = c.kind
+        if kind == "single_line":
+            kind = "window" if ext else "door"
         if kind == "window" and not ext:
             # Lines across an inner doorway (thresholds) or a counter's edge read as glazing; inside the home
             # such an opening is a door.

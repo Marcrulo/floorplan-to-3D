@@ -26,6 +26,10 @@ Nothing here is designed yet: each step starts with a look at the plans named, t
    .venv/bin/python tools/sample_plans.py run --compare before.json   # after: rows that changed say "was: …"
    ```
 
+   Plans with an answer key are also scored: walls found and right, and doors, windows and texts as
+   hits/total plus false finds. Mark answer keys with `.venv/bin/python tools/label_plans.py`
+   (http://127.0.0.1:8765), saved to `plans/samples/labels/`; only plans marked done are scored.
+
    Counts going up isn't proof: open the `--debug` image of every plan that changed. Today's work turned up
    false diagonal doors and a double door read as a window only that way.
 3. Fortvej's answer key, in the 1568 px wide view of the 2000×3000 `plan-1.png` (multiply by 1.28 for image
@@ -109,10 +113,49 @@ left–right and top–bottom. When both directions agree (stated order, else sw
 direction that found walls on both sides counts on its own in the stated order. That fallback matters for Thomas
 Nielsen, whose room sizes mostly see out through a door top–bottom: 118.4 px/m, as before.
 
-### 5. Wardrobe sliding door drawn slanted (Fortvej)
+### 5. Wardrobe sliding door drawn slanted (Fortvej) — done
 
 The GARD sliding door (a double arrow) is found, but its bridge runs slanted from a wall end to the far wall.
 Small; look at which pair of wall ends it was built from.
+
+Outcome (2026-12-12):
+
+- Cause: the slanted "door" from (1092,1256) to (1046,1388) in the 1520 px normalised image took its "leaf" from
+  the `2,50m` label beside it, with the arrowheads as its arc. The real opening is the straight 60 px gap between
+  the free ends (1046,1328) and (1046,1388), holding only the double arrow.
+- Change 1, text is never door evidence: `detect_openings(..., words)` drops ink pieces lying wholly inside a
+  confident word's box (`_without_text`). Erasing whole boxes was tried first and cut real arcs running through
+  labels.
+- Change 2: one line along a gap in a straight wall is `single_line`, a door inside the home and a window in an
+  outside wall.
+- Fortvej: 13/13 doors, 9/9 windows, and the wardrobe door now straight.
+- Against the first four answer keys (EDC-90256a6e, Gaarsdahl-b2bbdbe5, Mæglerhuset-14e1547f, home-36b6d44e),
+  totals as found/true +false: change 2 takes windows from 17/56 +2 to 29/56 +4 (EDC and Mæglerhuset draw
+  windows as one line); change 1 takes doors from 22/41 +9 to 21/41 +5. Change 1's cost is Gaarsdahl: its Bad
+  door and a passage read as windows (+2 false), because the exterior flood leaks through unbridged gaps.
+
+### 6. Light-grey door arcs (EDC), and stairs read as doors
+
+EDC-90256a6e finds 1 of 15 doors. Two causes:
+
+- About 4 doors: the arcs and leaves are drawn at grey ≈ 165, lighter than `INK` (160), so they never reach
+  the door strokes. With `INK = 200` the four answer keys go from doors 21/41 +5 to 27/41 +14, windows from
+  29/56 +6 to 35/56 +5, texts +4; all tests pass. Not taken yet because of the false doors: in EDC four are
+  staircases, whose tread lines (now in the ink) fill the arc test's circle, and four are windows beside stairs
+  or bathroom fittings. Mæglerhuset-14e1547f gains 4 false doors. Next: tell a stair from a door arc, then take
+  the higher `INK`. Tried and dropped: requiring no ink just inside and outside the arc's circle. Strict, it
+  loses a reference-plan door; loose (ink on both sides), it removes one false door, since tread lines mostly
+  sit on one side.
+- About 9 doors: the walls beside them are thin lines (the kitchen walls, the short stubs at doorways), not in
+  the wall mask, so there is no gap to look in. The same thin-line wall style as Marcus Bolig (step 3).
+
+## Answer keys
+
+`tools/label_plans.py` serves a page at http://127.0.0.1:8765 for marking a sample plan's walls (centre lines,
+drawn through openings), doors and windows (the clear gap between wall faces), and texts (room names and floor
+titles only, not measurements or small marks such as `op`, `ned`, `OPV`). Labels go to `plans/samples/labels/`.
+`tools/sample_plans.py run` scores every plan whose key is marked done. Keys so far: EDC-90256a6e,
+Gaarsdahl-b2bbdbe5, Mæglerhuset-14e1547f, home-36b6d44e.
 
 ## Rules learned the hard way
 

@@ -117,3 +117,47 @@ def test_glazing_lines_in_an_inner_wall_make_a_door():
     plan = replace(BOX_PLAN, doors=[], labels=[], windows=[((3.5, 1.0), (3.5, 1.9)), ((1.0, 4.0), (2.2, 4.0))])
     _, ops = _detect(plan)
     assert sorted((o.kind, o.exterior) for o in ops) == [("door", False), ("window", True)]
+
+
+def _inner_gap_image(symbol):
+    """BOX_PLAN without its inner door's arc: the inner wall gap (3.5, 1.0)-(3.5, 1.9) holds only `symbol`."""
+    import numpy as np
+    from synth import to_px
+    plan = replace(BOX_PLAN, doors=[d for d in BOX_PLAN.doors if d[2] == "double"], labels=[],
+                   walls=BOX_PLAN.walls[:4] + [((3.5, 0), (3.5, 1.0)), ((3.5, 1.9), (3.5, 4))])
+    img = render(plan)
+    (x, y0), (_, y1) = to_px(plan, (3.5, 1.0)), to_px(plan, (3.5, 1.9))
+    symbol(img, int(x), int(y0), int(y1))
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    mask, t = wall_mask(g)
+    return g, mask, t, plan.px_per_m
+
+
+def _double_arrow(img, x, y0, y1):
+    cv2.line(img, (x, y0 + 4), (x, y1 - 4), (0, 0, 0), 1)
+    for y, s in ((y0 + 4, 1), (y1 - 4, -1)):
+        cv2.line(img, (x, y), (x - 6, y + 10 * s), (0, 0, 0), 1)
+        cv2.line(img, (x, y), (x + 6, y + 10 * s), (0, 0, 0), 1)
+
+
+def test_sliding_door_drawn_as_a_double_arrow():  # Fortvej's wardrobe: one line along an inner gap
+    g, mask, t, ppm = _inner_gap_image(_double_arrow)
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, ppm)
+    inner = [o for o in ops if not o.exterior]
+    assert [o.kind for o in inner] == ["door"]
+    assert inner[0].width / ppm == pytest.approx(0.75, abs=0.05)  # 0.9 m between wall ends, less half a wall each
+    assert abs(inner[0].angle) == pytest.approx(1.5708, abs=0.05)  # along the wall, not slanted
+
+
+def test_text_is_not_door_evidence():  # Fortvej: a "2,50m" label beside a gap was read as a door leaf
+    from floorplan.ocr import Word
+    walls, ops = _detect(BOX_PLAN)
+    door = next(o for o in ops if o.kind == "door")
+    g = cv2.cvtColor(render(BOX_PLAN), cv2.COLOR_BGR2GRAY)
+    mask, t = wall_mask(g)
+    x, y = door.center
+    over_arc = (int(x - 110), int(y - 60), 120, 120)  # the inner door's arc swings left of its wall
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, 100, [Word("Bad", over_arc, 95)])
+    assert "door" not in [o.kind for o in ops if not o.exterior]
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, 100, [Word("/", over_arc, 95)])
+    assert "door" in [o.kind for o in ops if not o.exterior]

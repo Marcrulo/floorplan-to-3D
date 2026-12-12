@@ -18,9 +18,9 @@ from floorplan.walls import vectorize_walls
 DEFAULT_HEIGHT_M = 2.5
 
 
-def _detect(gray: np.ndarray, mask: np.ndarray, t: float, px_per_m: float,
+def _detect(gray: np.ndarray, mask: np.ndarray, t: float, px_per_m: float, words: list[Word],
             names: list[Word]) -> tuple[list[Wall], list[Opening], list[Room]]:
-    walls, openings = detect_openings(gray, mask, vectorize_walls(mask, t), t, px_per_m)
+    walls, openings = detect_openings(gray, mask, vectorize_walls(mask, t), t, px_per_m, words)
     return walls, openings, detect_rooms(mask, walls, names, px_per_m)
 
 
@@ -43,7 +43,7 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
     px_per_m = scale * factor if scale else estimate_scale(mask, labels.lengths, t, labels.pairs)
     floors = split_floors(mask, words, t, gray)
     if len(floors) == 1:
-        walls, openings, rooms = _detect(gray, mask, t, px_per_m, labels.names)
+        walls, openings, rooms = _detect(gray, mask, t, px_per_m, words, labels.names)
         wall_height = height or labels.height_m or DEFAULT_HEIGHT_M
         return Plan(walls, openings, rooms, wall_height, px_per_m, "px", str(image_path)), gray
 
@@ -52,8 +52,9 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
         x0, y0, x1, y1 = floor.box
         own = [w for w in words if x0 <= w.center[0] < x1 and y0 <= w.center[1] < y1
                and not any(w is tw for tw in floor.title_words)]
-        floor_labels = parse_labels([_shifted_word(w, -x0, -y0) for w in own])
-        walls, openings, rooms = _detect(gray[y0:y1, x0:x1], mask[y0:y1, x0:x1], t, px_per_m, floor_labels.names)
+        own = [_shifted_word(w, -x0, -y0) for w in own]
+        floor_labels = parse_labels(own)
+        walls, openings, rooms = _detect(gray[y0:y1, x0:x1], mask[y0:y1, x0:x1], t, px_per_m, own, floor_labels.names)
         if not walls:
             continue
         floor_height = height or floor_labels.height_m or labels.height_m or DEFAULT_HEIGHT_M
