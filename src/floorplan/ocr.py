@@ -35,6 +35,7 @@ MIN_CONF = 30
 TEXT_INK = 200
 NAME_MIN_CONF = 60
 SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
+CONTAINED = 0.6  # a word this much inside another reading is a piece of it
 
 
 # A room's size written once in its middle (home.dk): "3,23 m x 4,10 m", often read as "323mx410m" or split
@@ -86,26 +87,47 @@ def _text_only(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return np.where(keep[lab], 0, 255).astype(np.uint8)
 
 
-def _iou(a: Word, b: Word) -> float:
+def _overlap_ratios(a: Word, b: Word) -> tuple[float, float, float]:
+    """(intersection over union, share of a inside b, share of b inside a)."""
     ax, ay, aw, ah = a.box
     bx, by, bw, bh = b.box
     iw = max(0, min(ax + aw, bx + bw) - max(ax, bx))
     ih = max(0, min(ay + ah, by + bh) - max(ay, by))
     inter = iw * ih
     union = aw * ah + bw * bh - inter
-    return inter / union if union else 0.0
+    return (inter / union if union else 0.0, inter / (aw * ah) if aw * ah else 0.0,
+            inter / (bw * bh) if bw * bh else 0.0)
+
+
+def _beats(w: Word, m: Word) -> bool | None:
+    """Whether reading w should replace reading m of the same text, or None if they read different text. Where
+    one lies inside the other, it is a piece of a word the other read whole (Thomas Nielsen's "ers" inside
+    "Bryggers", home.dk's "4" inside "4,66m"): the whole word wins if it is fairly sure, however sure the piece."""
+    iou, w_in_m, m_in_w = _overlap_ratios(w, m)
+    if m_in_w >= CONTAINED and w_in_m < CONTAINED and w.conf >= NAME_MIN_CONF:
+        return True
+    if w_in_m >= CONTAINED and m_in_w < CONTAINED and m.conf >= NAME_MIN_CONF:
+        return False
+    if iou > 0.3 or max(w_in_m, m_in_w) >= CONTAINED:
+        return w.conf > m.conf
+    return None
+
+
+def merge_readings(raw: list[Word], clean: list[Word]) -> list[Word]:
+    """Two OCR passes in one, keeping the better reading where they read the same text."""
+    merged = list(raw)
+    for w in clean:
+        verdicts = [(m, _beats(w, m)) for m in merged]
+        clash = [m for m, v in verdicts if v is not None]
+        if all(v for _, v in verdicts if v is not None):
+            merged = [m for m in merged if all(m is not c for c in clash)] + [w]
+    return merged
 
 
 def read_words(gray: np.ndarray, mask: np.ndarray) -> list[Word]:
     """OCR twice (raw image, and a cleaned 2x upscale) and merge, keeping the more confident reading."""
-    raw = _tesseract(gray, 1.0)
     clean = cv2.resize(_text_only(gray, mask), None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-    merged = list(raw)
-    for w in _tesseract(clean, 2.0):
-        clash = [m for m in merged if _iou(m, w) > 0.3]
-        if all(w.conf > m.conf for m in clash):
-            merged = [m for m in merged if m not in clash] + [w]
-    return merged
+    return merge_readings(_tesseract(gray, 1.0), _tesseract(clean, 2.0))
 
 
 def _is_punct(text: str) -> bool:

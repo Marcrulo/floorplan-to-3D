@@ -2,7 +2,7 @@ import pytest
 import cv2
 
 from floorplan.image import load_gray, wall_mask
-from floorplan.ocr import Word, parse_labels, read_words
+from floorplan.ocr import Word, merge_readings, parse_labels, read_words
 from synth import BOX_PLAN, render
 
 
@@ -19,6 +19,20 @@ def test_read_words_on_synthetic_plan():
     g = cv2.cvtColor(render(BOX_PLAN), cv2.COLOR_BGR2GRAY)
     texts = {w.text for w in read_words(g, wall_mask(g)[0])}
     assert {"Stue", "Køkken", "3,35", "3,85", "2,30"} <= texts
+
+
+def test_pieces_of_a_word_read_again_are_dropped():
+    # Thomas Nielsen: the raw pass reads "Bryggers"; the cleaned pass reads "B" and "ers" inside it, which made
+    # the room "ers/Bryggers".
+    raw = [Word("Bryggers", (1650, 1177, 92, 22), 96), Word("3,45", (1612, 1211, 43, 19), 88)]
+    clean = [Word("B", (1650, 1176, 13, 18), 91), Word("ers", (1710, 1180, 33, 14), 92),
+             Word("3,45", (1611, 1210, 44, 20), 95)]
+    assert sorted((w.text, w.conf) for w in merge_readings(raw, clean)) == [("3,45", 95), ("Bryggers", 96)]
+    assert [w.text for w in merge_readings(clean[:2], raw[:1])] == ["Bryggers"]
+    # home.dk: a sure piece does not beat the whole measurement either
+    whole, piece = Word("4,66m", (567, 739, 63, 17), 73), Word("4", (567, 739, 12, 17), 92)
+    assert [w.text for w in merge_readings([whole], [piece])] == ["4,66m"]
+    assert [w.text for w in merge_readings([piece], [whole])] == ["4,66m"]
 
 
 @pytest.mark.reference
