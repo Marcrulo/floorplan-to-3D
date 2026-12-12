@@ -189,17 +189,38 @@ Most missed texts on the keys are room names that OCR reads but that land in no 
 free space reaches the image border through an exterior opening that was never bridged. home-36b6d44e:
 `ENTRÉ`, `STUE`, `KØKKEN`, `ALTAN` all outside; Gaarsdahl-b2bbdbe5: `Køkken`, `Entré`, `Bad`.
 
-Tried and set aside (patch in `plans/patches/2026-12-12-corner-blocks-as-L.patch`, not committed): a square
-block of wall at a corner (home-36b6d44e's pillars beside the Stue's door and window, Gaarsdahl's block under
-the kitchen window) skeletonises to a fat diagonal (thickness 68-81 px against walls of 19). The patch turns
-such a diagonal into an L that continues the neighbouring wall, where the block fills the triangle between
-them (a real slanted wall leaves it as room), then snaps the L's free leg to the wall end across the gap. On
-the keys it is not a net win: Mæglerhuset-14e1547f gains a window and loses a false door, but home-36b6d44e
-loses a true door and Mæglerhuset-9840f481 a door and a room. Where the leg goes matters. Centring it on the
-block found Gaarsdahl's kitchen window; the skeleton's end did not. home-36b6d44e's left window is still
-missed either way, because its glazing (x 326-347) lies in the outer third of a 72 px pillar and
-`_glazing` only looks within one standard wall thickness of the centre line. Next: let the glazing band
-follow the end walls' own thickness, then retry the patch.
+Done (`0a16279`): a square block of wall at a corner (home-36b6d44e's pillars beside the Stue's windows,
+Gaarsdahl's block under the kitchen window) skeletonised to a fat diagonal (68-81 px across, walls 19). A
+diagonal at least 2 wall thicknesses across, whose triangle with an L through its corner is solid wall, now
+becomes that L. It needed the two changes below first, or it cost more than it gained. home-36b6d44e's rooms
+now close, though Stue, Entré and Køkken are one room: the Stue-hall door is not found, and its left gap (a
+door, then a window) is read as one window.
+
+### 9. Window and name fixes (2026-12-12, second round)
+
+Totals over the seven keys, as found/true +false, from the start of this round to its end: doors 43/61 +9 ->
+44/61 +11, windows 51/78 +6 -> 62/78 +4, texts 32/79 +7 -> 37/79 +7.
+
+- `035cb44`: a room name of several words is one name ("Teknik Rum"; EDC's "Værelse med" over "lille køkken").
+  `ned`, `OVN`, `OPV` are no names (`b255f4c`).
+- `68f4cd6`: a window's gap is split at thin piers (solid across the whole wall band, too thin for the wall
+  mask), each piece classified on its own: two windows, or a balcony door beside a window (home-c6ab70e2,
+  John Frandsen, Thomas Nielsen-def1b6b4).
+- `9f51edc`: `_glazing` sampled across the wall in whole-pixel steps from a half pixel, and round half to even
+  skipped a 1 px line on the centre line. Mæglerhuset-14e1547f windows 8/16 -> 13/16. Rounding half up in
+  `_inside` instead changed no sample plan, so it was left.
+- `5d8a071`: glazing is looked for across the thickness of the gap's own wall (thick outer walls with a frame
+  line on each face).
+- `27d14ba`: door-leaf evidence only for gaps of at most 1.2 m.
+
+Still open from this round:
+
+- Thomas Nielsen-def1b6b4's Stue floor: its top wall (front door and two windows) has free-standing piers
+  about 1.5 wall thicknesses square, which `wall_mask` drops as compact blobs (< 3 t), so there is no wall to
+  find openings in. Two windows whose frames touch with no pier (2. sal, bottom) stay one window. A narrow
+  window (0.29 m) beside a pier: allowing pieces down to 0.2 m read it as a door, so it was dropped.
+- home-36b6d44e: a kitchen counter line is a false double door; the Entré corner's door is missed.
+- EDC-90256a6e: false doors in its staircases (now 5).
 
 ## Answer keys
 
@@ -207,7 +228,8 @@ follow the end walls' own thickness, then retry the patch.
 drawn through openings), doors and windows (the clear gap between wall faces), and texts (room names and floor
 titles only, not measurements or small marks such as `op`, `ned`, `OPV`). Labels go to `plans/samples/labels/`.
 `tools/sample_plans.py run` scores every plan whose key is marked done. Keys so far: EDC-90256a6e,
-EDC-ecd993ec, Ejendomsmæglerfirmaet_Thomas_Nielsen-13da53a1, Gaarsdahl-b2bbdbe5, Mæglerhuset-14e1547f,
+EDC-ecd993ec, Ejendomsmæglerfirmaet_Thomas_Nielsen-13da53a1, Ejendomsmæglerfirmaet_Thomas_Nielsen-def1b6b4,
+Gaarsdahl-b2bbdbe5, Mæglerhuset-14e1547f,
 home-36b6d44e.
 
 ## Rules learned the hard way
