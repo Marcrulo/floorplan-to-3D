@@ -146,6 +146,24 @@ EDC-90256a6e finds 1 of 15 doors. Two causes:
   the higher `INK`. Tried and dropped: requiring no ink just inside and outside the arc's circle. Strict, it
   loses a reference-plan door; loose (ink on both sides), it removes one false door, since tread lines mostly
   sit on one side.
+- In progress (2026-12-12, uncommitted in `openings.py` and `tests/test_openings.py`; 144 tests pass, Fortvej
+  still 13/13 doors and 9/9 windows): `INK = 200`, with dark strokes (< `DARK_INK` 160) found on their own so
+  a dark arc over a grey room fill (Mæglerhuset) is not lost with the fill; and a door's swing must be clear
+  (`_swing_ink` ≤ `SWING_MAX_INK` 0.08 of the quarter disc, for full arcs and, up to 20° short of the leaf, for
+  leaf doors; specks shorter than half a wall dropped). The reference opening test now passes the plan's words,
+  as the pipeline does (a room label sits in one swing). Four keys: doors 21/41 +5 → 26/41 +9, windows
+  29/56 +6 → 36/56 +5, texts 16/51 +4 → 20/51 +2. Known loss: Gaarsdahl-bb2beaf4's Bad door (1467,1252),
+  whose swing holds the unread label `222`.
+- Tried and dropped: a leaf alone in a gap with glazing made a window in an outside wall. Right on Mæglerhuset
+  (two windows read as leaf doors from the text beside them), but home-c6ab70e2 lost 8 real doors, because its
+  exterior flood leaks into the house through missed bay windows (1. sal) and marks inner doors as exterior.
+  Gaarsdahl-b2bbdbe5 leaks the same way: its kitchen window is missed because the wall block below it is
+  vectorised as a diagonal, so 3 inner doors become windows. Sealing every aligned wall-end gap before the flood
+  changed nothing on either plan; the leak needs a closer look first. home-c6ab70e2's 1. sal bay windows are
+  missed because `window_ok` wants the walls in line with the gap, and a bay's window spans across the ends of
+  two parallel side walls. Allowing that found them but left all 8 inner doors exterior (the leak has other
+  ways in), and with a "level ends" check to stop slanted false windows it lost them again (the side walls are
+  vectorised ~8° off), so it was dropped.
 - About 9 doors: the walls beside them are thin lines (the kitchen walls, the short stubs at doorways), not in
   the wall mask, so there is no gap to look in. The same thin-line wall style as Marcus Bolig (step 3).
 

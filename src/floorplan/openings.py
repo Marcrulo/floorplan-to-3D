@@ -24,7 +24,9 @@ ARC_MIN_DEG = 60.0
 # in a corner has most of its arc hidden against the next wall).
 LEAF_DEG = (30, 75)
 LEAF_ARC_MIN_DEG = 15.0
-INK = 160
+SWING_MAX_INK = 0.08  # share of a door's swing other strokes may cover
+INK = 200  # strokes: door arcs and leaves are drawn as light as grey ~165 (EDC)
+DARK_INK = 160
 ANCHOR_FACTOR = 1.5  # max distance (in wall thicknesses) from anchoring node to the opening edge
 TEXT_MIN_CONF = 60  # words this sure, of two or more letters or digits, are text, never a door's strokes
 
@@ -127,14 +129,35 @@ def _arc_run(thin: np.ndarray, h: Pt, r: float, u: Pt, n: Pt) -> float:
     return max(0, best - 1) * 2.0
 
 
-def _best_arc(thin: np.ndarray, h: Pt, r0: float, u: Pt, n: Pt, t: float) -> float:
-    """Best arc run allowing the hinge to sit on either wall face and some slack in radius."""
-    best = 0.0
+def _best_arc_at(thin: np.ndarray, h: Pt, r0: float, u: Pt, n: Pt, t: float) -> tuple[float, Pt, float]:
+    """Best arc run allowing the hinge to sit on either wall face and some slack in radius: (run, hinge, radius)."""
+    best = (0.0, h, r0)
     for k in np.linspace(-t / 2, t / 2, 5):
         hk = (h[0] + n[0] * k, h[1] + n[1] * k)
         for r in np.arange(0.85 * r0, 1.1 * r0 + 1, 2):
-            best = max(best, _arc_run(thin, hk, r, u, n))
+            run = _arc_run(thin, hk, r, u, n)
+            if run > best[0]:
+                best = (run, hk, r)
     return best
+
+
+def _best_arc(thin: np.ndarray, h: Pt, r0: float, u: Pt, n: Pt, t: float) -> float:
+    return _best_arc_at(thin, h, r0, u, n, t)[0]
+
+
+def _swing_ink(strokes: np.ndarray, h: Pt, r: float, u: Pt, n: Pt, t: float, max_deg: float = 75) -> float:
+    """Share of the inside of a door's swing (the quarter disc h + rho(cos u + sin n)) covered by strokes. Plans
+    keep a door's swing clear; stair treads or a bathtub's lines that pass for an arc fill it. Leaves the wall
+    band (glazing), the leaf (at max_deg and beyond) and the arc's own ring out."""
+    pts = []
+    for rho in np.linspace(0.2 * r, 0.8 * r, 7):
+        for deg in np.arange(5, max_deg + 1, 5):
+            a = math.radians(deg)
+            if rho * math.sin(a) <= t / 2 + 2:
+                continue
+            pts.append((h[0] + rho * (math.cos(a) * u[0] + math.sin(a) * n[0]),
+                        h[1] + rho * (math.cos(a) * u[1] + math.sin(a) * n[1])))
+    return sum(_inside(strokes, *p) for p in pts) / len(pts) if pts else 0.0
 
 
 def _leaf(thin: np.ndarray, h: Pt, L: float, u: Pt, n: Pt, t: float) -> float | None:
@@ -215,7 +238,7 @@ def _glazed_split(ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float,
 
 
 def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: Pt, t: float, window_ok: bool,
-              door_ok: bool, leaf_ok: bool = True) -> tuple[str, float] | None:
+              door_ok: bool, leaf_ok: bool = True, strokes: np.ndarray | None = None) -> tuple[str, float] | None:
     if not door_ok:
         return ("window", 0.5) if window_ok and _window_glazing(ink, solid, fa, fb, t) else None
     L = math.dist(fa, fb)
@@ -224,15 +247,23 @@ def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: 
     for side in (1, -1):
         n = (-u[1] * side, u[0] * side)
         for h, uu in ((fa, u), (fb, (-u[0], -u[1]))):
-            run = _best_arc(thin, h, L, uu, n, t)
-            if run >= ARC_MIN_DEG and (best is None or run / 90 > best[1]):
-                best = ("door", run / 90)
-            elif best is None and leaf_ok and run >= LEAF_ARC_MIN_DEG and _leaf(thin, h, L, uu, n, t) is not None:
-                best = ("door", 0.6)
+            run, hk, r = _best_arc_at(thin, h, L, uu, n, t)
+            if run >= ARC_MIN_DEG:
+                if strokes is not None and _swing_ink(strokes, hk, r, uu, n, t) > SWING_MAX_INK:
+                    continue  # lines through the swing (stairs, a bathtub) pass for an arc
+                if best is None or run / 90 > best[1]:
+                    best = ("door", run / 90)
+            elif best is None and leaf_ok and run >= LEAF_ARC_MIN_DEG:
+                deg = _leaf(thin, h, L, uu, n, t)
+                if deg is not None and (strokes is None or
+                                        _swing_ink(strokes, h, L, uu, n, t, deg - 20) <= SWING_MAX_INK):
+                    best = ("door", 0.6)
         if best is None:
-            ra = _best_arc(thin, fa, L / 2, u, n, t)
-            rb = _best_arc(thin, fb, L / 2, (-u[0], -u[1]), n, t)
-            if min(ra, rb) >= ARC_MIN_DEG:
+            ra, ha, rra = _best_arc_at(thin, fa, L / 2, u, n, t)
+            rb, hb, rrb = _best_arc_at(thin, fb, L / 2, (-u[0], -u[1]), n, t)
+            if min(ra, rb) >= ARC_MIN_DEG and (strokes is None or max(
+                    _swing_ink(strokes, ha, rra, u, n, t),
+                    _swing_ink(strokes, hb, rrb, (-u[0], -u[1]), n, t)) <= SWING_MAX_INK):
                 best = ("double_door", min(ra, rb) / 90)
     if best is None and window_ok:
         lines, band = _glazing(ink, solid, fa, fb, t)
@@ -243,6 +274,15 @@ def _classify(thin: np.ndarray, ink: np.ndarray, solid: np.ndarray, fa: Pt, fb: 
             # window drawn as a single line. Which one depends on the side of the house; see detect_openings.
             best = ("single_line", 0.4)
     return best
+
+
+def _lines(strokes: np.ndarray, t: float) -> np.ndarray:
+    """strokes without specks: pieces shorter than half a wall thickness. A pale room fill near the ink
+    threshold breaks up into specks under JPEG noise, and they would fill a door's swing."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(strokes.astype(np.uint8), connectivity=8)
+    keep = np.maximum(st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_HEIGHT]) >= 0.5 * t
+    keep[0] = False
+    return keep[lab]
 
 
 def _without_text(strokes: np.ndarray, words: list[Word]) -> np.ndarray:
@@ -270,10 +310,17 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
     solid = (gray < DARK) & ~mask  # as dark as walls, but too thin to be in the mask
     # Door symbols are strokes: drop filled shapes (counters, appliances), where any line or arc would fit.
     k = max(7, round(0.6 * t))  # leaves are drawn up to ~0.4 t thick; counters are much wider
-    filled = cv2.morphologyEx(ink.astype(np.uint8), cv2.MORPH_OPEN,
-                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))).astype(bool)
-    thin = cv2.dilate(_without_text(ink & ~filled & ~near_wall, words).astype(np.uint8),
-                      np.ones((5, 5), np.uint8)).astype(bool)
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+
+    def outside_filled(m: np.ndarray) -> np.ndarray:
+        return m & ~cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_OPEN, disk).astype(bool)
+
+    # Pale strokes (EDC's grey arcs) count where they are not part of a pale area; a dark arc drawn over a grey
+    # room fill (Mæglerhuset) is part of that area at INK, so dark strokes are found on their own.
+    dark = (gray < DARK_INK) & ~mask
+    strokes = _without_text((outside_filled(ink) | outside_filled(dark)) & ~near_wall, words)
+    lines = _lines(strokes, t)
+    thin = cv2.dilate(strokes.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
     nodes = _nodes(walls)
     keys = list(nodes)
 
@@ -306,7 +353,7 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
             (wa, wfa, wfb, wb), (da, dfa, dfb, db) = (((a, fa, p, p), (p, p, fb, b)) if window_first
                                                       else ((p, p, fb, b), (a, fa, p, p)))
             cands.append(_Cand(wa, wb, wfa, wfb, "window", 0.5))
-            c = _classify(thin, ink, solid, dfa, dfb, t, False, True)
+            c = _classify(thin, ink, solid, dfa, dfb, t, False, True, strokes=lines)
             if c:
                 cands.append(_Cand(da, db, dfa, dfb, c[0], c[1]))
             continue
@@ -315,7 +362,7 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
         sin_w = math.sin(math.radians(WINDOW_ALIGN_DEG))
         leaf_ok = any(abs(o[0] * u[0] + o[1] * u[1]) >= cos_w or abs(o[0] * u[0] + o[1] * u[1]) <= sin_w
                       for o in na.dirs + nb.dirs)
-        c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok)
+        c = _classify(thin, ink, solid, fa, fb, t, window_ok, L <= MAX_DOOR_W * px_per_m, leaf_ok, lines)
         if c:
             cands.append(_Cand(a, b, fa, fb, c[0], c[1]))
 

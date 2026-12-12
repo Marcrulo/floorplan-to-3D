@@ -73,7 +73,9 @@ def test_open_passage_gets_no_opening():
 def test_reference_openings():
     g = load_gray("tests/fixtures/edc_stueplan.png")
     mask, t = wall_mask(g)
-    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, 131.3)
+    from floorplan.ocr import read_words
+    # with the plan's words, as the pipeline does: a room label sits inside one door's swing
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, 131.3, read_words(g, mask))
     kinds = sorted(o.kind for o in ops)
     assert kinds.count("window") == 2 and kinds.count("double_door") == 1 and kinds.count("door") == 3, kinds
     assert sum(o.exterior for o in ops if o.kind == "door") == 1  # the front door
@@ -161,3 +163,30 @@ def test_text_is_not_door_evidence():  # Fortvej: a "2,50m" label beside a gap w
     assert "door" not in [o.kind for o in ops if not o.exterior]
     _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, 100, [Word("/", over_arc, 95)])
     assert "door" in [o.kind for o in ops if not o.exterior]
+
+
+def test_door_drawn_in_light_grey():  # EDC draws arcs and leaves at grey ~165
+    img = render(BOX_PLAN)
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    mask, t = wall_mask(g)
+    g[(g < 128) & ~mask] = 170
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, BOX_PLAN.px_per_m)
+    assert "door" in [o.kind for o in ops if not o.exterior]
+
+
+def _stair_treads(img, x, y0, y1):
+    """Treads of a stair beside the gap, as far out as a door's swing would reach: lines across its circle."""
+    w = y1 - y0
+    for y in range(y0 - w, y1 + w, 5):
+        cv2.line(img, (x - w - 10, y), (x - 12, y), (0, 0, 0), 1)
+    cv2.line(img, (x - 12, y0 - w), (x - 12, y1 + w), (0, 0, 0), 1)
+
+
+def test_stair_treads_are_not_a_door_swing(monkeypatch):
+    import floorplan.openings as O
+    g, mask, t, ppm = _inner_gap_image(_stair_treads)
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, ppm)
+    assert [o.kind for o in ops if not o.exterior] == []
+    monkeypatch.setattr(O, "SWING_MAX_INK", 1.0)  # without the check the treads pass for a door
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, ppm)
+    assert [o.kind for o in ops if not o.exterior] != []
