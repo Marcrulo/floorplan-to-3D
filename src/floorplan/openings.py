@@ -27,6 +27,7 @@ LEAF_ARC_MIN_DEG = 15.0
 SWING_MAX_INK = 0.08  # share of a door's swing other strokes may cover
 INK = 200  # strokes: door arcs and leaves are drawn as light as grey ~165 (EDC)
 DARK_INK = 160
+BEHIND_COS = 0.5  # a gap pointing more than 120° away from a free end's direction runs back along its wall
 ANCHOR_FACTOR = 1.5  # max distance (in wall thicknesses) from anchoring node to the opening edge
 TEXT_MIN_CONF = 60  # words this sure, of two or more letters or digits, are text, never a door's strokes
 
@@ -334,6 +335,11 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
         if not (MIN_W * px_per_m - 2 * t <= d <= MAX_WINDOW_W * px_per_m + 2 * t) or (na.out is None and nb.out is None):
             continue
         u = ((b[0] - a[0]) / d, (b[1] - a[1]) / d)
+        # A gap lies ahead of or beside a free wall end, never back along its own wall (Thomas Nielsen: a door's
+        # jamb paired with the far end of the wall beside it, slanting past the wall's whole length).
+        if ((na.out is not None and na.out[0] * u[0] + na.out[1] * u[1] < -BEHIND_COS)
+                or (nb.out is not None and -(nb.out[0] * u[0] + nb.out[1] * u[1]) < -BEHIND_COS)):
+            continue
         fa, fb = _exit(mask, a, b), _exit(mask, b, a)
         # The anchoring wall points must sit at the opening, not further along a wall.
         if fa is None or fb is None or math.dist(a, fa) > ANCHOR_FACTOR * t or math.dist(b, fb) > ANCHOR_FACTOR * t:

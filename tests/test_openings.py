@@ -190,3 +190,19 @@ def test_stair_treads_are_not_a_door_swing(monkeypatch):
     monkeypatch.setattr(O, "SWING_MAX_INK", 1.0)  # without the check the treads pass for a door
     _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, ppm)
     assert [o.kind for o in ops if not o.exterior] != []
+
+
+def test_no_gap_back_along_a_wall(monkeypatch):
+    # Thomas Nielsen: a door's jamb is the free end of a short wall whose other end meets a wall running down
+    # beside the door's swing. The jamb and that wall's far end looked like a slanted gap holding the same arc.
+    import math
+    import floorplan.openings as O
+    plan = replace(BOX_PLAN, labels=[], windows=[], doors=[((2.4, 2.0), (3.2, 2.0), "single")],
+                   walls=BOX_PLAN.walls[:4] + [((0, 2), (2.4, 2)), ((3.2, 2), (6, 2)), ((2.05, 2), (2.05, 2.85))])
+    g = cv2.cvtColor(render(plan), cv2.COLOR_BGR2GRAY)
+    mask, t = wall_mask(g)
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, plan.px_per_m)
+    assert len(ops) == 1 and abs(math.sin(ops[0].angle)) < 0.1  # the real door only, along its wall
+    monkeypatch.setattr(O, "BEHIND_COS", 2.0)  # without the rule the slanted gap is a door too
+    _, ops = detect_openings(g, mask, vectorize_walls(mask, t), t, plan.px_per_m)
+    assert len(ops) == 2
