@@ -112,7 +112,7 @@ def test_room_names_of_several_words_are_one_name():
     lab = parse_labels([W("Værelse", 1104, 858, 135), W("med", 1252, 858, 67), W("lille", 1114, 899, 49),
                         W("køkken", 1177, 899, 113), W("Soveværelse", 1139, 483, 210),
                         W("Teknik", 472, 443, 36, 9), W("Rum", 512, 443, 25, 9), W("Stue", 686, 449, 72),
-                        W("ned", 812, 1046, 56)])
+                        W("ned", 812, 1046, 56), W("OVN", 300, 1500, 40), W("OPV", 300, 1700, 40)])
     assert sorted(w.text for w in lab.names) == ["Soveværelse", "Stue", "Teknik Rum", "Værelse med lille køkken"]
     vm = next(w for w in lab.names if w.text.startswith("Værelse"))
     assert vm.box == (1104, 858, 1319 - 1104, 927 - 858)

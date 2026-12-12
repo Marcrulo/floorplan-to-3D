@@ -36,7 +36,7 @@ TEXT_INK = 200
 NAME_MIN_CONF = 60
 SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
 CONTAINED = 0.6  # a word this much inside another reading is a piece of it
-NOT_NAMES = {"NED"}  # stair marks ("op" is too short already)
+NOT_NAMES = {"NED", "OPV", "OVN"}  # stair marks ("op" is too short already), appliances
 PHRASE_GAP = 1.0  # words of one name: at most this many letter heights apart on a line
 LINE_GAP = 0.6  # ... or on the next line, at most this many letter heights below
 
