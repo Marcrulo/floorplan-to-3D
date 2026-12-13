@@ -10,6 +10,7 @@ import numpy as np
 from floorplan.image import DARK
 from floorplan.model import Opening, Pt, Wall
 from floorplan.ocr import Word
+from floorplan.walls import SNAP_DEG
 
 MIN_W, MAX_DOOR_W, MAX_WINDOW_W = 0.5, 2.6, 3.6  # metres; patio windows are wider than any door
 MIN_WINDOW_W = 0.3  # metres; a window sharing its gap with a door
@@ -377,8 +378,11 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
     pairs += _side_pairs(mask, nodes, t, MAX_WINDOW_W * px_per_m + 2 * t)
 
     cands: list[_Cand] = []
+    moved: dict[tuple[float, float], tuple[float, float]] = {}  # squared gap end -> the node it came from
     for na, nb in pairs:
-        a, b = na.pos, nb.pos
+        a, b, m = _squared(na, nb)
+        if m is not None:
+            moved[_key(a if m is na else b)] = _key(m.pos)
         d = math.dist(a, b)
         if not (MIN_W * px_per_m - 2 * t <= d <= MAX_WINDOW_W * px_per_m + 2 * t) or (na.out is None and nb.out is None):
             continue
@@ -440,12 +444,20 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
                for o in chosen):
             chosen.append(c)
 
+    moves: dict[tuple[float, float], Pt] = {}
+    for c in chosen:
+        for p in (c.a, c.b):
+            if _key(p) in moved:
+                moves.setdefault(moved[_key(p)], p)
+    if moves:
+        walls = [replace(w, start=moves.get(_key(w.start), w.start), end=moves.get(_key(w.end), w.end))
+                 for w in walls]
     by_id = {w.id: w for w in walls}
     out_walls = list(walls)
     bridges: list[Wall] = []
     for i, c in enumerate(chosen):
         # (a door beside a window ends at the point where the glazing stops, which is no wall's node)
-        ends = [nodes[_key(p)] for p in (c.a, c.b) if _key(p) in nodes]
+        ends = [nodes[k] for p in (c.a, c.b) if (k := moved.get(_key(p), _key(p))) in nodes]
         th = [by_id[wid].thickness for n in ends if n.out is not None for wid, _ in n.walls]
         bridges.append(Wall(f"b{i}", c.a, c.b, float(np.mean(th)) if th else t))
     out_walls = _relink(out_walls + bridges)
@@ -480,6 +492,26 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
             kind = "double_door" if L >= DOUBLE_DOOR_MIN_W * px_per_m else "door"
         openings.append(Opening(f"o{i}", kind, f"b{i}", mid, L, math.atan2(u[1], u[0]), ext))
     return out_walls, openings
+
+
+def _squared(na: _Node, nb: _Node) -> tuple[Pt, Pt, _Node | None]:
+    """Walls are almost always at 0 or 90 degrees, so a gap a few degrees off an axis is skeleton noise. Where
+    one end is the free end of a wall across the gap's line (a door beside the end of a stair wall, a jamb stub),
+    slide that end along its own wall onto the line through the other end, so the gap and that wall stay square.
+    Returns the gap's ends and the node that moved, if any."""
+    a, b = na.pos, nb.pos
+    ang = math.degrees(math.atan2(abs(b[1] - a[1]), abs(b[0] - a[0])))
+    axis = 1 if ang < SNAP_DEG else 0 if ang > 90 - SNAP_DEG else None  # the coordinate both ends share
+    if axis is None or a[axis] == b[axis]:
+        return a, b, None
+    sin_s = math.sin(math.radians(SNAP_DEG))
+    across = [n for n in (na, nb) if n.out is not None and n.walls and abs(n.out[1 - axis]) < sin_s]
+    if len(across) != 1:
+        return a, b, None
+    m = across[0]
+    v = (b if m is na else a)[axis]
+    p = (v, m.pos[1]) if axis == 0 else (m.pos[0], v)
+    return (p, b, m) if m is na else (a, p, m)
 
 
 def _relink(walls: list[Wall]) -> list[Wall]:

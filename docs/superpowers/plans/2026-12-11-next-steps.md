@@ -222,6 +222,29 @@ Still open from this round:
 - home-36b6d44e: a kitchen counter line is a false double door; the Entré corner's door is missed.
 - EDC-90256a6e: false doors in its staircases (now 5).
 
+### Square walls (2026-12-13, after Elmehusene 117 looked jagged)
+
+Walls are almost always at 0 or 90 degrees, so `SNAP_DEG` is now 12 (was 3). A snapped line sits at the median
+of its walls' skeleton pixels, not of their end nodes: a block of wall at a corner pulls a skeleton's end aside
+(EDC's Fyrrum wall moved 8 px and its door's arc no longer fitted). A gap within 12 degrees of an axis whose one
+end is a free wall end across it has that end slid along its wall onto the gap's line before it is measured
+(`_squared` in openings.py; Mæglerhuset-9840's terrace door hugged a jamb stub otherwise).
+
+Keyed changes against the previous commit: EDC-90256a6e walls 87/98% → 88/99%, false doors 5 → 4;
+Thomas Nielsen-def1b6b4 walls right 99 → 100%, false doors 1 → 0; Gaarsdahl-b2bbdbe5 doors 2/4 → 4/4 (+1 false),
+false windows 3 → 1, walls 96/99% → 94/98%; Mæglerhuset-14e1547f windows 15/16 → 14/16 +1; home-36b6d44e
+false doors 1 → 2, walls right 94 → 92%.
+
+Still open from this round:
+
+- Classification flips on a 1 px shift of a wall line: Mæglerhuset-14e1547f's Værelse window (bottom) now has
+  door-leaf evidence (probably its "2.66 m" label), and home-36b6d44e gains a door slanting 13 degrees across
+  its corridor. Letting glazing outrank leaf-only evidence fixed the first but turned most of
+  John_Frandsen-1385f45c's and home-c6ab70e2's doors into windows; refusing unsquarable near-axis gaps lost
+  real doors on both Mæglerhuset plans.
+- Elmehusene 117 Stueplan: the door beside Stue's right window (with a side light) is one window; the front
+  door and the 1.8 m window in the Entré's left wall are missed.
+
 ## Answer keys
 
 `tools/label_plans.py` serves a page at http://127.0.0.1:8765 for marking a sample plan's walls (centre lines,

@@ -92,3 +92,21 @@ def test_corner_block_becomes_an_l():
     assert len(ends) == 2  # the two free ends face each other across the gap, near enough for a window
     (x0, y0), (x1, y1) = ends
     assert abs(x0 - x1) < abs(y0 - y1) * math.tan(math.radians(20))
+
+
+def test_wall_a_few_degrees_off_is_square():  # Elmehusene: walls came out 3-10 degrees off, as drawn by the skeleton
+    plan = SynthPlan(walls=[((0, 0), (4, 0)), ((4, 0), (4, 3)), ((4, 3), (0, 3)), ((0, 3), (0, 0)),
+                            ((2.0, 0), (2.3, 3))], doors=[], windows=[], labels=[], px_per_m=100)
+    walls = _vec(plan)
+    assert all(w.start[0] == w.end[0] or w.start[1] == w.end[1] for w in walls)
+
+
+def test_block_at_a_wall_end_does_not_pull_the_wall_aside():  # EDC: a pillar beside a door moved its wall 8 px
+    plan = SynthPlan(walls=[((0, 0), (4, 0)), ((4, 0), (4, 3)), ((4, 3), (0, 3)), ((0, 3), (0, 0)),
+                            ((2, 0), (2, 3))], doors=[], windows=[], labels=[], px_per_m=100)
+    img = render(plan)
+    x, y = to_px(plan, (2, 3))
+    cv2.rectangle(img, (int(x), int(y - 45)), (int(x + 30), int(y)), (0, 0, 0), -1)
+    mask, t = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
+    inner = [w for w in vectorize_walls(mask, t) if w.start[0] == w.end[0] and abs(w.start[0] - x) < 20]
+    assert inner and all(abs(w.start[0] - x) <= 2 for w in inner)

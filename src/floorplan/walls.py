@@ -11,7 +11,7 @@ from floorplan.model import Pt, Wall
 
 SPUR_FACTOR = 1.0  # spurs shorter than one wall thickness are skeleton noise (jamb stubs are longer)
 MERGE_FACTOR = 0.5  # nodes closer than this many thicknesses are one junction
-SNAP_DEG = 3.0
+SNAP_DEG = 12.0
 GAP_FACTOR = 20.0  # openings are at most ~20 wall thicknesses wide (2.6 m / 0.15 m)
 SNAP_PX = 2.0
 KINK_FACTOR = 0.75  # bends deviating less than this many thicknesses from straight are skeleton noise
@@ -223,16 +223,23 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
     nodes: dict[int, list[float]] = {k: list(v) for k, v in pos.items()}
     next_id = max(nodes, default=0) + 1
     segs: list[tuple[int, int]] = []
+    # skeleton pixels under each segment: where most of a wall runs, which its two ends need not show (a block
+    # of wall at a corner pulls the skeleton's end aside)
+    pix: dict[tuple[int, int], list[Pt]] = {}
     eps = max(2.0, t / 4)
     for a, b, path in edges:
         approx = cv2.approxPolyDP(np.array(path, np.float32).reshape(-1, 1, 2), eps, False).reshape(-1, 2)
-        chain = [a]
+        chain, cut = [a], [0]
         for x, y in approx[1:-1]:
             nodes[next_id] = [float(x), float(y)]
             chain.append(next_id)
+            cut.append(next(i for i in range(cut[-1], len(path)) if path[i] == (float(x), float(y))))
             next_id += 1
         chain.append(b)
-        segs += [(chain[i], chain[i + 1]) for i in range(len(chain) - 1)]
+        cut.append(len(path) - 1)
+        for i in range(len(chain) - 1):
+            segs.append((chain[i], chain[i + 1]))
+            pix.setdefault(tuple(sorted((chain[i], chain[i + 1]))), []).extend(path[cut[i]:cut[i + 1] + 1])
 
     # Merge nodes closer than one wall thickness (corner forks, skeleton jitter).
     uf = _UF()
@@ -247,10 +254,16 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
         groups.setdefault(uf.find(i), []).append(i)
     nodes = {r: [float(np.mean([nodes[i][0] for i in g])), float(np.mean([nodes[i][1] for i in g]))] for r, g in groups.items()}
     segs = list({tuple(sorted((uf.find(a), uf.find(b)))) for a, b in segs if uf.find(a) != uf.find(b)})
+    merged: dict[tuple[int, int], list[Pt]] = {}
+    for (a, b), ps in pix.items():
+        if uf.find(a) != uf.find(b):
+            merged.setdefault(tuple(sorted((uf.find(a), uf.find(b)))), []).extend(ps)
+    pix = merged
 
     def snap() -> None:
         for axis in (1, 0):  # 1: horizontal walls share y; 0: vertical walls share x
             suf = _UF()
+            aligned = []
             for a, b in segs:
                 p, q = nodes[a], nodes[b]
                 ang = abs(_angle_deg(p, q)) % 180
@@ -258,6 +271,7 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
                 along = ang if axis == 1 else abs(ang - 90)
                 if min(along, 180 - along) < SNAP_DEG or off <= SNAP_PX:
                     suf.union(a, b)
+                    aligned.append((a, b))
             # Free ends facing each other across an opening on (almost) the same line share it too.
             inc: dict[int, list[tuple[int, int]]] = {}
             for sg in segs:
@@ -278,8 +292,12 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
             gs: dict[int, list[int]] = {}
             for n in suf.p:
                 gs.setdefault(suf.find(n), []).append(n)
-            for g in gs.values():
-                v = float(np.median([nodes[n][axis] for n in g]))
+            # a line's position: the median of its walls' skeleton pixels, or of its nodes where no wall has any
+            vals: dict[int, list[float]] = {}
+            for sg in aligned:
+                vals.setdefault(suf.find(sg[0]), []).extend(q[axis] for q in pix.get(sg, ()))
+            for r, g in gs.items():
+                v = float(np.median(vals.get(r) or [nodes[n][axis] for n in g]))
                 for n in g:
                     nodes[n][axis] = v
 
@@ -303,6 +321,7 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
                     continue
                 if _deviation(nodes[n], nodes[o1], nodes[o2]) <= tol:
                     segs = [sg for sg in segs if sg not in ss] + [tuple(sorted((o1, o2)))]
+                    pix[tuple(sorted((o1, o2)))] = pix.pop(ss[0], []) + pix.pop(ss[1], [])
                     changed = True
                     break
 

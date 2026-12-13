@@ -243,3 +243,13 @@ def test_glazing_sees_a_one_pixel_line_in_the_middle():
     ink[13, 10:100] = True
     solid = np.zeros_like(ink)
     assert _glazing(ink, solid, (10.0, 13.0), (100.0, 13.0), 11.0)[0] == 1
+
+
+def test_gap_a_few_degrees_off_is_squared():  # Elmehusene: a door beside the end of a stair wall slanted 4 degrees
+    from floorplan.openings import _Node, _squared
+    free_horizontal = _Node((100.0, 223.0), [("w13", "end")], (1.0, 0.0), [(1.0, 0.0)])
+    free_vertical = _Node((200.0, 217.0), [("w14", "start")], (0.0, -1.0), [(0.0, -1.0)])
+    a, b, moved = _squared(free_horizontal, free_vertical)
+    assert moved is free_vertical and a == (100.0, 223.0) and b == (200.0, 223.0)
+    corner = _Node((300.0, 230.0), [("w1", "end"), ("w2", "start")])
+    assert _squared(free_horizontal, corner)[2] is None  # nothing to slide: the gap stays as it is
