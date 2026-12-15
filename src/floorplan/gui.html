@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Floor plan → Sweet Home 3D</title>
+<style>
+  :root {
+    --vellum: #e8ebe5;
+    --sheet: #f7f8f5;
+    --grid: #d3d9d0;
+    --graphite: #25292c;
+    --pencil: #5d6569;
+    --cobalt: #2c58a0;
+    --redline: #b3362b;
+    --ok: #2f6f4e;
+    --face: "Bahnschrift", "DIN Alternate", "Barlow", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+    --body: "Inter", "Segoe UI", "Noto Sans", "DejaVu Sans", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--vellum); color: var(--graphite); }
+  body { margin: 0; font: 16px/1.5 var(--body); }
+  main { max-width: 68rem; margin: 0 auto; padding: 2.5rem 1.5rem 4rem; }
+
+  h1 { font: 600 1rem/1.2 var(--face); color: var(--pencil); margin: 0 0 1.5rem; letter-spacing: .01em; }
+
+  form { display: flex; gap: .75rem; align-items: stretch; }
+  form label { position: absolute; left: -9999px; }
+  #link {
+    flex: 1; min-width: 0; font: 400 1.125rem/1.4 var(--body); color: var(--graphite);
+    padding: .8rem 1rem; background: var(--sheet); border: 1.5px solid var(--graphite); border-radius: 2px;
+  }
+  #link::placeholder { color: #8c9397; }
+  button {
+    font: 600 1rem/1 var(--face); letter-spacing: .02em; cursor: pointer; border-radius: 2px;
+    padding: .8rem 1.4rem; border: 1.5px solid var(--cobalt); background: var(--cobalt); color: #fff;
+  }
+  button.quiet { background: transparent; color: var(--cobalt); }
+  button:disabled { cursor: default; opacity: .45; }
+  button:not(:disabled):hover { background: #234a88; border-color: #234a88; color: #fff; }
+  :focus-visible { outline: 3px solid #e0a526; outline-offset: 2px; }
+  .hint { color: var(--pencil); font-size: .875rem; margin: .5rem 0 0; }
+
+  /* The drawing: floors pinned to a sheet of grid paper, title block underneath. */
+  #drawing { margin-top: 2.5rem; display: none; }
+  #drawing.shown { display: block; }
+  #address { font: 600 clamp(1.75rem, 4vw, 2.75rem)/1.1 var(--face); margin: 0 0 1rem; letter-spacing: -.01em; }
+  .sheet {
+    background-color: var(--sheet);
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px; background-position: -1px -1px;
+    border: 1.5px solid var(--graphite); padding: 1.5rem; min-height: 6rem;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1.5rem;
+  }
+  figure { margin: 0; }
+  .plan {
+    display: block; width: 100%; padding: 0; border: 1px solid var(--grid); background: #fff; cursor: zoom-in;
+    aspect-ratio: 4 / 3; overflow: hidden; border-radius: 0;
+  }
+  .plan:not(:disabled):hover { background: #fff; border-color: var(--cobalt); }
+  .plan img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .plan.missing { cursor: default; display: grid; place-items: center; color: var(--pencil); font: .875rem var(--body); }
+  figcaption { margin-top: .5rem; font: 600 1.0625rem/1.3 var(--face); display: flex; gap: .5rem; align-items: baseline; }
+  figcaption .mark { width: 1.1em; flex: none; }
+  figure.ok .mark { color: var(--ok); }
+  figure.failed .mark, figure.failed .reason { color: var(--redline); }
+  .reason { display: block; font: .875rem/1.4 var(--body); margin-top: .15rem; }
+  .view { margin-top: .35rem; font-size: .8125rem; color: var(--pencil); }
+  .view button { font: inherit; padding: 0; border: 0; background: none; color: var(--cobalt); text-decoration: underline; }
+  .view button:not(:disabled):hover { background: none; color: #234a88; }
+  .view button[aria-pressed="true"] { color: var(--graphite); text-decoration: none; font-weight: 600; }
+
+  .titleblock { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; margin-top: 1rem; }
+  .titleblock a.button {
+    font: 600 1rem/1 var(--face); letter-spacing: .02em; padding: .8rem 1.4rem; border: 1.5px solid var(--cobalt);
+    color: var(--cobalt); text-decoration: none; border-radius: 2px;
+  }
+  .titleblock a.button:hover { background: #234a88; border-color: #234a88; color: #fff; }
+
+  #log {
+    margin: 2rem 0 0; padding: 0; list-style: none; font: .9375rem/1.55 var(--body); color: var(--pencil);
+    max-width: 48rem; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  #log li:last-child { color: var(--graphite); }
+  #log li.error { color: var(--redline); font-weight: 600; }
+  #log li:empty { height: .75rem; }
+  #log.working li:last-child::after { content: " …"; animation: blink 1.2s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  dialog { border: 1.5px solid var(--graphite); padding: 0; max-width: 95vw; max-height: 92vh; background: #fff; }
+  dialog::backdrop { background: rgba(37, 41, 44, .55); }
+  dialog img { display: block; max-width: 95vw; max-height: 85vh; }
+  dialog form { display: flex; justify-content: space-between; align-items: center; padding: .6rem .9rem;
+    border-top: 1px solid var(--grid); font: 600 1rem var(--face); }
+
+  @media (max-width: 36rem) {
+    form { flex-direction: column; }
+    main { padding-top: 1.5rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { #log.working li:last-child::after { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Floor plan → Sweet Home 3D</h1>
+  <form id="start">
+    <label for="link">Listing link</label>
+    <input id="link" type="text" inputmode="url" spellcheck="false" autocomplete="off" autofocus required
+           placeholder="Paste the link to a home for sale">
+    <button id="convert" type="submit">Convert</button>
+  </form>
+  <p class="hint">EDC, home, Nybolig, danbolig, Estate, RealMæglerne and LokalBolig. Other estate agents' sites are tried too.</p>
+
+  <section id="drawing" aria-live="polite">
+    <h2 id="address"></h2>
+    <div class="sheet" id="floors"></div>
+    <div class="titleblock">
+      <button class="quiet" id="open-folder" type="button" disabled>Open folder</button>
+      <a class="button" id="download" hidden>Download .sh3d</a>
+      <button id="open-sh3d" type="button" disabled>Open in Sweet Home 3D</button>
+    </div>
+  </section>
+
+  <ul id="log" aria-live="polite"></ul>
+</main>
+
+<dialog id="zoom">
+  <img id="zoom-img" alt="">
+  <form method="dialog"><span id="zoom-caption"></span><button class="quiet" value="close">Close</button></form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+let job = null, next = 0;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `The server answered ${r.status}.`);
+  return data;
+}
+
+function say(line, cls) {
+  const li = document.createElement("li");
+  li.textContent = line;
+  if (cls) li.className = cls;
+  $("log").append(li);
+}
+
+function reset() {
+  $("log").replaceChildren();
+  $("floors").replaceChildren();
+  $("address").textContent = "";
+  $("drawing").classList.remove("shown");
+  $("download").hidden = true;
+  $("open-sh3d").disabled = $("open-folder").disabled = true;
+}
+
+$("start").addEventListener("submit", async e => {
+  e.preventDefault();
+  const url = $("link").value.trim();
+  if (!url) return;
+  reset();
+  $("convert").disabled = true;
+  $("log").classList.add("working");
+  try {
+    job = (await api("/api/convert", {url})).job;
+    next = 0;
+    poll();
+  } catch (err) {
+    finish();
+    say(err.message, "error");
+  }
+});
+
+function finish() {
+  $("convert").disabled = false;
+  $("log").classList.remove("working");
+}
+
+async function poll() {
+  let d;
+  try {
+    d = await api(`/api/jobs/${job}?since=${next}`);
+  } catch (err) {
+    finish();
+    return say(`Lost contact with the converter (${err.message}). Is floorplan2sh3d-gui still running?`, "error");
+  }
+  next = d.next;
+  d.lines.forEach((line, i) => say(line, d.state === "error" && i === d.lines.length - 1 ? "error" : ""));
+  if (d.state === "running") return setTimeout(poll, 250);
+  finish();
+  if (d.state === "done") show(d);
+}
+
+function show(d) {
+  $("address").textContent = d.name;
+  d.floors.forEach((f, i) => $("floors").append(floor(f, i)));
+  $("drawing").classList.add("shown");
+  $("open-folder").disabled = false;
+  if (d.sh3d) {
+    $("open-sh3d").disabled = false;
+    $("download").href = `/api/jobs/${job}/sh3d`;
+    $("download").hidden = false;
+  }
+}
+
+function floor(f, i) {
+  const fig = document.createElement("figure");
+  fig.className = f.ok ? "ok" : "failed";
+  const src = kind => `/api/jobs/${job}/${kind}/${i}`;
+  let kind = "image";
+
+  const frame = document.createElement("button");
+  frame.type = "button";
+  frame.className = "plan";
+  if (f.image) {
+    const img = document.createElement("img");
+    img.src = src(kind);
+    img.alt = `Floor plan: ${f.caption}`;
+    frame.append(img);
+    frame.addEventListener("click", () => {
+      $("zoom-img").src = src(kind);
+      $("zoom-img").alt = img.alt;
+      $("zoom-caption").textContent = f.caption + (kind === "debug" ? " – what was detected" : "");
+      $("zoom").showModal();
+    });
+  } else {
+    frame.classList.add("missing");
+    frame.disabled = true;
+    frame.textContent = "No image";
+  }
+
+  const cap = document.createElement("figcaption");
+  const mark = document.createElement("span");
+  mark.className = "mark";
+  mark.textContent = f.ok ? "✓" : "✗";
+  mark.setAttribute("aria-label", f.ok ? "converted" : "skipped");
+  const text = document.createElement("span");
+  text.textContent = f.caption;
+  if (!f.ok) {
+    const why = document.createElement("span");
+    why.className = "reason";
+    why.textContent = f.reason;
+    text.append(why);
+  }
+  cap.append(mark, text);
+  fig.append(frame, cap);
+
+  if (f.debug) {
+    const view = document.createElement("div");
+    view.className = "view";
+    const plan = document.createElement("button"), det = document.createElement("button");
+    plan.type = det.type = "button";
+    plan.textContent = "Plan";
+    det.textContent = "What was detected";
+    const pick = k => {
+      kind = k;
+      frame.querySelector("img").src = src(k);
+      plan.setAttribute("aria-pressed", k === "image");
+      det.setAttribute("aria-pressed", k === "debug");
+    };
+    plan.addEventListener("click", () => pick("image"));
+    det.addEventListener("click", () => pick("debug"));
+    view.append(plan, document.createTextNode(" / "), det);
+    pick("image");
+    fig.append(view);
+  }
+  return fig;
+}
+
+(async () => {  // a reloaded page shows the last conversion again, or keeps following it
+  const last = await api("/api/latest").catch(() => ({}));
+  if (!last.job) return;
+  job = last.job;
+  next = 0;
+  $("link").value = last.url;
+  $("convert").disabled = true;
+  $("log").classList.add("working");
+  poll();
+})();
+
+$("open-sh3d").addEventListener("click", () => api(`/api/jobs/${job}/open/sh3d`, {}).catch(err => say(err.message, "error")));
+$("open-folder").addEventListener("click", () => api(`/api/jobs/${job}/open/folder`, {}).catch(err => say(err.message, "error")));
+</script>
+</body>
+</html>

@@ -15,8 +15,10 @@ floorplan2sh3d stueplan.png -o out/hus.sh3d --debug
 .venv/bin/floorplan2sh3d-gui
 ```
 
-opens a small window: paste the link to a home on EDC, home, Nybolig, danbolig, Estate, RealMæglerne or
-LokalBolig and press *Convert*. The tool finds every floor plan on the page and puts them next to each other,
+opens a page in your browser (served from this machine only, at http://127.0.0.1:8766; `--port`, `--out` and
+`--no-browser` change that): paste the link to a home on EDC, home, Nybolig, danbolig, Estate, RealMæglerne or
+LokalBolig and press *Convert*. Each floor is shown with what was detected on it; the result can be opened in
+Sweet Home 3D, its folder opened, or the `.sh3d` downloaded. Reloading the page shows the last conversion again. The tool finds every floor plan on the page and puts them next to each other,
 each with its name underneath, in one file named after the address:
 
 ```
@@ -94,7 +96,7 @@ Check the `--debug` image, then fix anything that was missed in Sweet Home 3D.
 ## Setup (Ubuntu)
 
 ```
-sudo apt install tesseract-ocr tesseract-ocr-dan python3-venv python3-tk
+sudo apt install tesseract-ocr tesseract-ocr-dan python3-venv
 pip install --user opencv-python                 # or: sudo apt install python3-opencv
 python3 -m venv --system-site-packages .venv     # the venv reuses that OpenCV
 .venv/bin/pip install -e '.[dev]'

@@ -21,7 +21,7 @@ floorplan2sh3d-gui = "floorplan.gui:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-floorplan = ["assets/*"]
+floorplan = ["assets/*", "gui.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
