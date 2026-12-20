@@ -32,6 +32,7 @@ CM_RANGE = (50, 3000)
 H_INLINE_RE = re.compile(r"^H:(.+)$", re.IGNORECASE)  # "H:300", "H:2,57m"
 HEIGHT_WORDS = {"H", "LOFTSHØJDE"}  # a value right of one of these is the room height
 MIN_CONF = 30
+LANG = "dan"  # Tesseract language(s), e.g. "eng" or "dan+eng"
 TEXT_INK = 200
 NAME_MIN_CONF = 60
 SHORT_NAMES = {"WC"}  # room names shorter than 3 letters; anything else that short is OCR noise
@@ -55,7 +56,7 @@ class Labels:
 
 
 def _tesseract(img: np.ndarray, factor: float) -> list[Word]:
-    d = pytesseract.image_to_data(img, lang="dan", config="--psm 11", output_type=pytesseract.Output.DICT)
+    d = pytesseract.image_to_data(img, lang=LANG, config="--psm 11", output_type=pytesseract.Output.DICT)
     words = []
     for text, conf, x, y, w, h in zip(d["text"], d["conf"], d["left"], d["top"], d["width"], d["height"]):
         text = text.strip().rstrip(".:;")
@@ -71,7 +72,7 @@ def read_line(gray: np.ndarray, box: tuple[int, int, int, int]) -> str:
     x0, y0, x1, y1 = box
     pad = (y1 - y0) // 2
     crop = gray[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
-    return pytesseract.image_to_string(crop, lang="dan", config="--psm 7").strip() if crop.size else ""
+    return pytesseract.image_to_string(crop, lang=LANG, config="--psm 7").strip() if crop.size else ""
 
 
 def _text_only(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:

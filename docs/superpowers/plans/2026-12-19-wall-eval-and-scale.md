@@ -91,6 +91,12 @@ run only their `.onnx` file through our own onnxruntime wrapper, not their code.
    `wall_eval.py`: estimated vs true per plan, counting *refused* and *wrong by more than 3 %* separately.
    Wrong is the worse outcome. Verify the four that convert today (EDC 121, Thomas Nielsen 118, Gaarsdahl 77,
    John Frandsen 77 normalised px/m) are right before trusting them as a baseline.
+   *Done 2026-12-20:* `tools/scale_eval.py` reads a hand-measured `plan.scale.json` beside each plan. All four
+   are within 0.4 % of truth (EDC 103.5, Thomas Nielsen 168.8, Gaarsdahl 158.6, John Frandsen 361 original
+   px/m); Mæglerhuset (222) and Marcus Bolig (55) refuse. Marcus Bolig's drawing contradicts itself (50-60 px/m
+   by dimension), so its truth carries a 10 % tolerance. English OCR (`--lang eng`, `ocr.LANG`) was tried:
+   it reads no more measurement labels than Danish (fewer on Thomas Nielsen and Mæglerhuset) and changes no
+   outcome, so Danish stays the default; the setting remains for English-language plans.
 3. **Read rotated labels.** OCR a 90°-turned copy (only for measurement-like words), turn the boxes back, and
    let a vertical label measure vertically.
 4. **Measure the span a label belongs to.** Follow the wall the label sits beside to its ends (corner, wall
