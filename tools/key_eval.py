@@ -4,6 +4,7 @@
     .venv/bin/python tools/key_eval.py experiments --save before.json
     .venv/bin/python tools/key_eval.py experiments --compare before.json
     .venv/bin/python tools/key_eval.py experiments --own-scale      # use the estimated scale instead
+    .venv/bin/python tools/key_eval.py experiments --learned        # the learned model (models/seg.pt)
 
 A key is a ``<image>.key.json`` beside the plan, in pixels of the ORIGINAL image:
 
@@ -71,7 +72,7 @@ def score_rooms(true: list[dict], found: list[dict]) -> dict:
     return {"rooms": [hits, misses, false], "named": named}
 
 
-def evaluate(image: Path, own_scale: bool) -> dict:
+def evaluate(image: Path, own_scale: bool, learned: bool = False) -> dict:
     from floorplan.image import load_gray
     from floorplan.pipeline import analyse
     from plan_labels import KINDS, _match, _mid
@@ -79,7 +80,7 @@ def evaluate(image: Path, own_scale: bool) -> dict:
     key = json.loads(image.with_name(image.stem + ".key.json").read_text())
     truth_scale = image.with_name(image.stem + ".scale.json")
     scale = None if own_scale or not truth_scale.exists() else json.loads(truth_scale.read_text())["px_per_m"]
-    plan, gray = analyse(str(image), scale=scale)
+    plan, gray = analyse(str(image), scale=scale, learned=learned)
     ratio = load_gray(str(image)).shape[1] / gray.shape[1]
     tol = (sorted(w.thickness for w in plan.walls)[len(plan.walls) // 2] if plan.walls else 10) * ratio
 
@@ -113,7 +114,7 @@ def _fmt(row: dict) -> str:
     return f"{hmf('doors')}  {hmf('windows')}  {hmf('rooms')}  {row['named']:2d}"
 
 
-def run(root: Path, save: Path | None, compare: Path | None, own_scale: bool) -> None:
+def run(root: Path, save: Path | None, compare: Path | None, own_scale: bool, learned: bool = False) -> None:
     warnings.filterwarnings("ignore")
     before = json.loads(compare.read_text()) if compare else {}
     results, total = {}, {"doors": [0, 0, 0], "windows": [0, 0, 0], "rooms": [0, 0, 0], "named": 0}
@@ -121,7 +122,7 @@ def run(root: Path, save: Path | None, compare: Path | None, own_scale: bool) ->
     for image in _plans(root):
         name = image.parent.name if image.name == "plan.jpg" else image.name
         try:
-            row = evaluate(image, own_scale)
+            row = evaluate(image, own_scale, learned)
             for k in ("doors", "windows", "rooms"):
                 total[k] = [a + b for a, b in zip(total[k], row[k])]
             total["named"] += row["named"]
@@ -141,9 +142,10 @@ def main() -> None:
     ap.add_argument("dir", type=Path, help="directory of plan folders or images, or one image")
     ap.add_argument("--save", type=Path)
     ap.add_argument("--compare", type=Path)
+    ap.add_argument("--learned", action="store_true", help="the learned model's walls, openings and rooms")
     ap.add_argument("--own-scale", action="store_true", help="use the estimated scale, not the true one")
     a = ap.parse_args()
-    run(a.dir, a.save, a.compare, a.own_scale)
+    run(a.dir, a.save, a.compare, a.own_scale, a.learned)
 
 
 if __name__ == "__main__":

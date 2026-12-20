@@ -16,3 +16,5 @@ plans/*
 
 # Local experiments (synthetic plans + generated CAD files); kept out of the repo
 experiments/
+data/
+models/

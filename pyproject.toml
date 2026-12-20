@@ -12,6 +12,8 @@ dependencies = ["numpy", "pillow", "scikit-image", "pytesseract"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# the learned model (--learned, tools/ml): CPU wheels from https://download.pytorch.org/whl/cpu
+ml = ["torch", "torchvision"]
 
 [project.scripts]
 floorplan2sh3d = "floorplan.cli:main"

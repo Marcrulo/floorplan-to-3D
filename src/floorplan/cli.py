@@ -15,9 +15,9 @@ from floorplan.pipeline import analyse
 from floorplan.scale import ScaleError
 
 def convert(image_path: str, out_path: str, scale: float | None = None, height: float | None = None,
-            debug: bool = False) -> Plan:
+            debug: bool = False, learned: bool = False) -> Plan:
     """Run the whole pipeline; writes out_path (.sh3d), its .json twin and optionally a -debug.png."""
-    plan_px, gray = analyse(image_path, scale, height)
+    plan_px, gray = analyse(image_path, scale, height, learned)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     if debug:
@@ -35,7 +35,7 @@ TESSERACT_HINT = "Install Tesseract with Danish support, e.g. on Ubuntu: sudo ap
 def _convert_one(image: Path, out: Path, args: argparse.Namespace) -> bool:
     """Convert one image, print a summary or an error; returns True on success."""
     try:
-        plan = convert(str(image), str(out), args.scale, args.height, args.debug)
+        plan = convert(str(image), str(out), args.scale, args.height, args.debug, args.learned)
     except (ScaleError, FileNotFoundError, ValueError) as e:
         print(f"floorplan2sh3d: {image.name}: {e}", file=sys.stderr)
         return False
@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
                                            "for a folder, the output folder, one subfolder per image (default: <folder>/out)")
     ap.add_argument("--scale", type=float, help="pixels per metre (skips reading the scale from the labels)")
     ap.add_argument("--height", type=float, help="wall height in metres (default: from the 'H : x,xx' label, else 2.5)")
+    ap.add_argument("--learned", action="store_true",
+                    help="walls, doors, windows and rooms from the learned model (needs PyTorch and models/seg.pt)")
     ap.add_argument("--debug", action="store_true", help="also write <output>-debug.png showing what was detected")
     args = ap.parse_args(argv)
     if args.image.strip().startswith(("http://", "https://", "www.")):

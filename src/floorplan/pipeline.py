@@ -19,7 +19,10 @@ DEFAULT_HEIGHT_M = 2.5
 
 
 def _detect(gray: np.ndarray, mask: np.ndarray, t: float, px_per_m: float, words: list[Word],
-            names: list[Word]) -> tuple[list[Wall], list[Opening], list[Room]]:
+            names: list[Word], learned: bool = False) -> tuple[list[Wall], list[Opening], list[Room]]:
+    if learned:
+        from floorplan.learned import detect_learned
+        return detect_learned(gray, t, px_per_m, names)
     walls, openings = detect_openings(gray, mask, vectorize_walls(mask, t), t, px_per_m, words)
     return walls, openings, detect_rooms(mask, walls, names, px_per_m, gray, t, words)
 
@@ -29,8 +32,12 @@ def _shifted_word(w: Word, dx: int, dy: int) -> Word:
     return replace(w, box=(x + dx, y + dy, bw, bh))
 
 
-def analyse(image_path: str, scale: float | None = None, height: float | None = None) -> tuple[Plan, np.ndarray]:
+def analyse(image_path: str, scale: float | None = None, height: float | None = None,
+            learned: bool = False) -> tuple[Plan, np.ndarray]:
     """Detect the plan in one image: the plan in pixels, and the normalised grey image it was found in.
+
+    learned: walls, doors, windows and rooms from the learned model (floorplan.learned; needs PyTorch and
+    models/seg.pt) instead of the classic detectors. Scale, height, names and floors are read as always.
 
     An image with several titled floors gives one plan with every floor where the image draws it: wall and
     opening ids prefixed f1-, f2-, …, each wall at its own floor's height, and each floor's title under it.
@@ -49,7 +56,7 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
         px_per_m = estimate_scale(mask, labels.lengths, t, labels.pairs, gray, leaves)
     floors = split_floors(mask, words, t, gray)
     if len(floors) == 1:
-        walls, openings, rooms = _detect(gray, mask, t, px_per_m, words, labels.names)
+        walls, openings, rooms = _detect(gray, mask, t, px_per_m, words, labels.names, learned)
         wall_height = height or labels.height_m or DEFAULT_HEIGHT_M
         return Plan(walls, openings, rooms, wall_height, px_per_m, "px", str(image_path)), gray
 
@@ -60,7 +67,8 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
                and not any(w is tw for tw in floor.title_words)]
         own = [_shifted_word(w, -x0, -y0) for w in own]
         floor_labels = parse_labels(own)
-        walls, openings, rooms = _detect(gray[y0:y1, x0:x1], mask[y0:y1, x0:x1], t, px_per_m, own, floor_labels.names)
+        walls, openings, rooms = _detect(gray[y0:y1, x0:x1], mask[y0:y1, x0:x1], t, px_per_m, own, floor_labels.names,
+                                         learned)
         if not walls:
             continue
         floor_height = height or floor_labels.height_m or labels.height_m or DEFAULT_HEIGHT_M
