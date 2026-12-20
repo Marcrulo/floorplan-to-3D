@@ -116,3 +116,17 @@ def test_room_names_of_several_words_are_one_name():
     assert sorted(w.text for w in lab.names) == ["Soveværelse", "Stue", "Teknik Rum", "Værelse med lille køkken"]
     vm = next(w for w in lab.names if w.text.startswith("Værelse"))
     assert vm.box == (1104, 858, 1319 - 1104, 927 - 858)
+
+
+def test_measurement_written_up_the_page_is_read():  # Mæglerhuset, Marcus Bolig: vertical labels were never read
+    import numpy as np
+    text = np.full((60, 220), 255, np.uint8)
+    cv2.putText(text, "4,74", (10, 45), cv2.FONT_HERSHEY_SIMPLEX, 1.4, 0, 3)
+    gray = np.full((400, 300), 255, np.uint8)
+    gray[90:310, 120:180] = cv2.rotate(text, cv2.ROTATE_90_COUNTERCLOCKWISE)  # reads bottom to top
+    words = read_words(gray, np.zeros_like(gray, bool))
+    labels = parse_labels(words)
+    found = [(v, w) for v, w in labels.lengths if w.vertical]
+    assert [v for v, _ in found] == [4.74]
+    x, y = found[0][1].center
+    assert 120 <= x <= 180 and 90 <= y <= 310  # turned back onto the page

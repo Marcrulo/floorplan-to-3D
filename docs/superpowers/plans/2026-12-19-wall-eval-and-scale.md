@@ -106,6 +106,24 @@ run only their `.onnx` file through our own onnxruntime wrapper, not their code.
    approximate in the output and the CLI's message, instead of producing nothing.
    *Done when:* Mæglerhuset and Marcus Bolig get scales within 3 % of truth, the other four don't change, and
    no plan gets a wrong scale.
+   *Steps 3-5 done 2026-12-20:* `tools/scale_eval.py`: 5 ok (all within 1 %), Marcus Bolig refused, none wrong.
+   - Rotated labels: `read_words` also reads quarter-turned copies of the plain and the cleaned image (the
+     cleaned one alone loses most vertical text), keeps only measurements, joins room sizes while upright,
+     and marks them `vertical`. Mæglerhuset gains 4.74, 2.04, 2.00, 1.07; Marcus Bolig 9 labels. OCR time
+     roughly doubles (test suite 31 s -> 53 s).
+   - Spans: the real fault was the obstacle map, not ray direction. Mæglerhuset's interior walls are ~5 px,
+     too thin for the wall mask, so rays ran through them. `scale.span_stops` adds solid dark strokes at
+     least 0.2 t wide and 1.5 t long (thin walls; not hairlines, door leaves or text). A vertical label
+     measures vertically. Following the wall to its corner was not needed.
+   - Checks: `openings.door_leaves` finds door leaves without a scale (clear quarter arcs at free wall ends);
+     with two or more, a scale that makes their median leaf outside 0.6-1.1 m is vetoed and the next group
+     is tried. Two equally supported groups more than 10 % apart: refuse. Honest limits: the door finder
+     only sees plain arc doors (EDC 3, Thomas Nielsen 2, the others 0; a broader search found false 0.45 m
+     "doors" on Gaarsdahl and was dropped), so on Mæglerhuset the correct spans, not the checks, are what
+     prevent the old 1.9x answer. Marcus Bolig: its own dimensions disagree by up to 20 % and only 2 of 20
+     labels land near the truth, so refusing is right; `--scale 55` remains the way.
+   - Not done: the door-leaf fallback scale for plans with no usable labels.
+
 6. **Mæglerhuset's rooms and height.** With its scale fixed: why no rooms (light-grey walls not in the mask?
    leaks through the doors?), and why `H: 2.76 m` isn't read.
 7. **Answer keys again.** `tools/sample_plans.py fetch` (same seed, the homes still for sale) or the six in

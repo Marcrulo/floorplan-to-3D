@@ -10,7 +10,7 @@ from floorplan.image import load_gray, normalize_resolution, wall_mask
 from floorplan.merge import LABEL_OFFSET_M
 from floorplan.model import Label, Opening, Plan, Pt, Room, Wall
 from floorplan.ocr import Word, parse_labels, read_words
-from floorplan.openings import detect_openings
+from floorplan.openings import detect_openings, door_leaves
 from floorplan.rooms import detect_rooms
 from floorplan.scale import estimate_scale
 from floorplan.walls import vectorize_walls
@@ -40,7 +40,11 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
     words = read_words(gray, mask)
     labels = parse_labels(words)
     # One drawing, one scale: every floor's labels agree on it. --scale is in pixels of the original image.
-    px_per_m = scale * factor if scale else estimate_scale(mask, labels.lengths, t, labels.pairs)
+    if scale:
+        px_per_m = scale * factor
+    else:
+        leaves = door_leaves(gray, mask, vectorize_walls(mask, t), t, words)
+        px_per_m = estimate_scale(mask, labels.lengths, t, labels.pairs, gray, leaves)
     floors = split_floors(mask, words, t, gray)
     if len(floors) == 1:
         walls, openings, rooms = _detect(gray, mask, t, px_per_m, words, labels.names)

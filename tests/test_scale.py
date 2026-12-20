@@ -73,3 +73,47 @@ def test_misread_room_size_pair_cannot_set_the_scale_alone():  # e.g. 11,38 read
     mask = _room_mask(400, 300)
     with pytest.raises(ScaleError):
         estimate_scale(mask, [], 20, [(1.38, 3.00, Word("138mx300m", (240, 240, 120, 20), 95))])
+
+
+def _label(text, x, y, vertical=False):
+    from floorplan.ocr import Word
+    return Word(text, (x - 20, y - 10, 40, 20), 95, vertical)
+
+
+def test_vertical_label_measures_up_the_page():  # Mæglerhuset: "4.74 m" written up the wall it measures
+    mask = _room_mask(400, 300)  # 4.00 m x 3.00 m inside at 100 px/m
+    # Beside the top wall, where a horizontal label would measure across (400 px, so 133 px/m).
+    labels = [(3.00, _label("3,00", 200, 125, True)), (3.00, _label("3,00", 400, 125, True))]
+    assert estimate_scale(mask, labels, 20) == pytest.approx(100, rel=0.01)
+
+
+def _two_groups(n_wrong, n_right):
+    # Labels beside the top wall measure the room's 400 px width: "8,00" there says 50 px/m, "4,00" 100 px/m.
+    return ([(8.00, _label("8,00", 160 + 40 * i, 125)) for i in range(n_wrong)]
+            + [(4.00, _label("4,00", 360 + 40 * i, 125)) for i in range(n_right)])
+
+
+def test_doors_veto_a_scale_that_makes_them_the_wrong_size():
+    mask = _room_mask(400, 300)
+    assert estimate_scale(mask, _two_groups(3, 2), 20) == pytest.approx(50, rel=0.01)  # labels alone: the bigger group
+    # Two 0.85-0.9 m door leaves at 100 px/m would be 1.7-1.8 m at 50: no door is that wide.
+    assert estimate_scale(mask, _two_groups(3, 2), 20, leaves=[85, 90]) == pytest.approx(100, rel=0.01)
+
+
+def test_one_door_cannot_veto():  # a single arc may be something else
+    assert estimate_scale(_room_mask(400, 300), _two_groups(3, 2), 20, leaves=[85]) == pytest.approx(50, rel=0.01)
+
+
+def test_two_equally_supported_scales_refuse():  # better no scale than a coin toss between two
+    with pytest.raises(ScaleError, match="two different scales"):
+        estimate_scale(_room_mask(400, 300), _two_groups(2, 2), 20)
+
+
+def test_thin_interior_walls_end_a_span():  # Mæglerhuset: 5 px interior walls that the wall mask leaves out
+    import numpy as np
+    gray = np.full((500, 600), 255, np.uint8)
+    mask = _room_mask(400, 300)
+    gray[mask] = 0
+    gray[100:400, 298:303] = 0  # a 5 px wall splitting the room into two 2 m halves
+    labels = [(2.00, _label("2,00", 200, 125)), (2.00, _label("2,00", 400, 125))]
+    assert estimate_scale(mask, labels, 20, gray=gray) == pytest.approx(100, rel=0.02)

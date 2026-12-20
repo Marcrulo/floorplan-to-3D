@@ -349,14 +349,12 @@ def _without_text(strokes: np.ndarray, words: list[Word]) -> np.ndarray:
     return keep[lab]
 
 
-def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thickness: float,
-                    px_per_m: float, words: list[Word] = ()) -> tuple[list[Wall], list[Opening]]:
-    """Openings in the gaps between wall ends. words: text read on the plan, which is never a door's strokes
-    (a measurement beside a gap once passed for a door leaf)."""
-    t = thickness
+def _door_strokes(gray: np.ndarray, mask: np.ndarray, t: float,
+                  words: list[Word]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(strokes, lines, thin): the thin ink door symbols are drawn in, without filled shapes and text; the same
+    without specks; and strokes thickened a little, for arc tests."""
     near_wall = cv2.dilate(mask.astype(np.uint8), np.ones((int(t // 2) * 2 + 5,) * 2, np.uint8)).astype(bool)
     ink = (gray < INK) & ~mask
-    solid = (gray < DARK) & ~mask  # as dark as walls, but too thin to be in the mask
     # Door symbols are strokes: drop filled shapes (counters, appliances), where any line or arc would fit.
     k = max(7, round(0.6 * t))  # leaves are drawn up to ~0.4 t thick; counters are much wider
     disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
@@ -370,6 +368,57 @@ def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thick
     strokes = _without_text((outside_filled(ink) | outside_filled(dark)) & ~near_wall, words)
     lines = _lines(strokes, t)
     thin = cv2.dilate(strokes.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    return strokes, lines, thin
+
+
+LEAF_SEARCH = (1.5, 16.0)  # door leaf radii looked for, in wall thicknesses: 0.15-1.0 m walls, 0.6-1.0 m leaves
+LEAF_ARC_DEG = 70.0  # stricter than ARC_MIN_DEG: with no scale to bound the radius, only clear arcs count
+
+
+def door_leaves(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thickness: float,
+                words: list[Word] = ()) -> list[float]:
+    """Door leaf widths in pixels, found without a scale, as a check on a scale read from labels: a clear
+    quarter arc hinged at a free wall end, swinging clear, whose far end comes back to a wall. Only plain arc
+    doors are found (not a leaf drawn at 45 degrees, nor one drawn open at 90 that the mask takes for a wall),
+    and none falsely on the test plans: few, but each one sure."""
+    t = thickness
+    _, lines, thin = _door_strokes(gray, mask, t, words)
+    found: list[tuple[Pt, float]] = []
+    for node in _nodes(walls).values():
+        if node.out is None:
+            continue
+        u = node.out
+        h = _exit(mask, node.pos, (node.pos[0] + u[0] * 2 * t, node.pos[1] + u[1] * 2 * t))
+        if h is None:
+            continue
+        for side in (1, -1):
+            n = (-u[1] * side, u[0] * side)
+            best = (0.0, h, 0.0)
+            for r in np.arange(LEAF_SEARCH[0] * t, LEAF_SEARCH[1] * t, 2.0):
+                for k in (-t / 4, 0.0, t / 4):
+                    hk = (h[0] + n[0] * k, h[1] + n[1] * k)
+                    run = _arc_run(thin, hk, r, u, n)
+                    if run > best[0]:
+                        best = (run, hk, r)
+            run, hk, r = best
+            if run < LEAF_ARC_DEG or _swing_ink(lines, hk, r, u, n, t) > SWING_MAX_INK:
+                continue
+            jamb = (hk[0] + u[0] * r, hk[1] + u[1] * r)  # the leaf closes against the far side of the gap
+            if not any(_inside(mask, jamb[0] + u[0] * d, jamb[1] + u[1] * d) for d in np.arange(-t, t + 1, 1.0)):
+                continue
+            if all(math.dist(hk, p) > t for p, _ in found):
+                found.append((hk, r))
+    return [r for _, r in found]
+
+
+def detect_openings(gray: np.ndarray, mask: np.ndarray, walls: list[Wall], thickness: float,
+                    px_per_m: float, words: list[Word] = ()) -> tuple[list[Wall], list[Opening]]:
+    """Openings in the gaps between wall ends. words: text read on the plan, which is never a door's strokes
+    (a measurement beside a gap once passed for a door leaf)."""
+    t = thickness
+    ink = (gray < INK) & ~mask
+    solid = (gray < DARK) & ~mask  # as dark as walls, but too thin to be in the mask
+    strokes, lines, thin = _door_strokes(gray, mask, t, words)
     nodes = _nodes(walls)
     keys = list(nodes)
     thick = {w.id: w.thickness for w in walls}

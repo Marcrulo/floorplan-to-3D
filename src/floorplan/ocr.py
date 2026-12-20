@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -16,6 +16,7 @@ class Word:
     text: str
     box: tuple[int, int, int, int]  # x, y, w, h in original-image pixels
     conf: float
+    vertical: bool = False  # read from a turned copy: text running up or down the page
 
     @property
     def center(self) -> Pt:
@@ -128,10 +129,53 @@ def merge_readings(raw: list[Word], clean: list[Word]) -> list[Word]:
     return merged
 
 
+def _is_measure(text: str) -> bool:
+    return _metres(text) is not None or bool(PAIR_RE.match(text))
+
+
+def _turned_back(w: Word, turn: int, shape: tuple[int, int]) -> Word:
+    """A word read in a copy turned a quarter (cv2.ROTATE_90_*), with its box in the upright image."""
+    H, W = shape
+    x, y, bw, bh = w.box
+    if turn == cv2.ROTATE_90_CLOCKWISE:  # upright (X, Y) is at turned (H - Y, X)
+        box = (y, H - x - bw, bh, bw)
+    else:  # counter-clockwise: upright (X, Y) is at turned (Y, W - X)
+        box = (W - y - bh, x, bh, bw)
+    return Word(w.text, box, w.conf, vertical=True)
+
+
+def _vertical_words(images: list[tuple[np.ndarray, float]]) -> list[Word]:
+    """Measurements written up or down the page, from both quarter turns of each (image, factor). A room size
+    "A m x B m" is joined while still upright in the turned copy. Upside-down digits can read as another
+    number ("288" for "882"); where readings overlap, the surer one wins."""
+    found: list[Word] = []
+    for img, factor in images:
+        for turn in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
+            turned = _tesseract(cv2.rotate(img, turn), 1.0)
+            pairs = [Word(f"{a:.2f}x{b:.2f}", w.box, w.conf) for a, b, w in _pairs(turned)]
+            turned = [w for w in turned if not any(_overlap(w, p) for p in pairs)] + pairs
+            found += [_scaled(_turned_back(w, turn, img.shape), factor) for w in turned if _is_measure(w.text)]
+    kept: list[Word] = []
+    for w in sorted(found, key=lambda w: -w.conf):
+        if not any(_overlap_ratios(w, k)[0] > 0.3 for k in kept):
+            kept.append(w)
+    return kept
+
+
+def _scaled(w: Word, factor: float) -> Word:
+    return replace(w, box=tuple(int(round(v / factor)) for v in w.box))
+
+
 def read_words(gray: np.ndarray, mask: np.ndarray) -> list[Word]:
-    """OCR twice (raw image, and a cleaned 2x upscale) and merge, keeping the more confident reading."""
+    """OCR twice (raw image, and a cleaned 2x upscale) and merge, keeping the more confident reading; then
+    measurements written vertically, from turned copies of the cleaned image."""
     clean = cv2.resize(_text_only(gray, mask), None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-    return merge_readings(_tesseract(gray, 1.0), _tesseract(clean, 2.0))
+    words = merge_readings(_tesseract(gray, 1.0), _tesseract(clean, 2.0))
+    upright = [w for w in words if _is_measure(w.text)]
+    vertical = [v for v in _vertical_words([(gray, 1.0), (clean, 2.0)])
+                if not any(_overlap_ratios(v, u)[0] > 0.3 and u.conf >= v.conf for u in upright)]
+    words = [w for w in words if not any(_overlap_ratios(w, v)[0] > 0.3 and v.conf > w.conf for v in vertical)]
+    return words + vertical
 
 
 def _is_punct(text: str) -> bool:
@@ -185,7 +229,8 @@ def _pairs(words: list[Word]) -> list[tuple[float, float, Word]]:
             if m := PAIR_RE.match("".join(r.text for r in run)):
                 x1 = max(r.box[0] + r.box[2] for r in run)
                 y0, y1 = min(r.box[1] for r in run), max(r.box[1] + r.box[3] for r in run)
-                label = Word(" ".join(r.text for r in run), (x, y0, x1 - x, y1 - y0), min(r.conf for r in run))
+                label = Word(" ".join(r.text for r in run), (x, y0, x1 - x, y1 - y0), min(r.conf for r in run),
+                             all(r.vertical for r in run))
                 a, b = _pair_metres(m.group(1)), _pair_metres(m.group(2))
                 if not any((a, b) == (fa, fb) and _overlap(label, fw) for fa, fb, fw in found):
                     found.append((a, b, label))

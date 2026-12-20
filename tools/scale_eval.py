@@ -8,7 +8,7 @@
 For each plan image (``plan.jpg`` in a folder, or any ``*.jpg`` / ``*.png`` directly under the dir) with a
 ``<image stem>.scale.json`` beside it -- ``{"px_per_m": 222, "tol": 0.03, "how": "..."}``, pixels per metre of
 the ORIGINAL image, measured by hand -- it runs the pipeline's scale steps (``normalize_resolution ->
-wall_mask -> read_words -> parse_labels -> estimate_scale``) and gives each plan one outcome:
+wall_mask -> read_words -> parse_labels -> door_leaves -> estimate_scale``) and gives each plan one outcome:
 
   ok        within ``tol`` of the truth (default 3 %)
   REFUSED   ScaleError: no scale; the user must pass --scale
@@ -43,14 +43,18 @@ def _plans(root: Path):
 def evaluate(image: Path) -> dict:
     from floorplan import ocr
     from floorplan.image import load_gray, normalize_resolution, wall_mask
+    from floorplan.openings import door_leaves
     from floorplan.scale import ScaleError, estimate_scale
+    from floorplan.walls import vectorize_walls
 
     gray, factor = normalize_resolution(load_gray(str(image)))
     mask, t = wall_mask(gray)
-    labels = ocr.parse_labels(ocr.read_words(gray, mask))
-    row = {"labels": len(labels.lengths), "pairs": len(labels.pairs), "estimate": None}
+    words = ocr.read_words(gray, mask)
+    labels = ocr.parse_labels(words)
+    leaves = door_leaves(gray, mask, vectorize_walls(mask, t), t, words)
+    row = {"labels": len(labels.lengths), "pairs": len(labels.pairs), "doors": len(leaves), "estimate": None}
     try:
-        row["estimate"] = estimate_scale(mask, labels.lengths, t, labels.pairs) / factor
+        row["estimate"] = estimate_scale(mask, labels.lengths, t, labels.pairs, gray, leaves) / factor
     except ScaleError:
         pass
     truth_file = image.with_name(image.stem + ".scale.json")
@@ -68,13 +72,13 @@ def evaluate(image: Path) -> dict:
 def run(root: Path, save: Path | None, compare: Path | None) -> int:
     before = json.loads(compare.read_text()) if compare else {}
     results = {}
-    print(f"{'plan':42} {'labels':>6} {'pairs':>5} {'estimate':>9} {'truth':>7} {'error':>7}  outcome")
+    print(f"{'plan':42} {'labels':>6} {'pairs':>5} {'doors':>5} {'estimate':>9} {'truth':>7} {'error':>7}  outcome")
     for image in _plans(root):
         name = image.parent.name if image.name == "plan.jpg" else image.name
         r = results[name] = evaluate(image)
         est = f"{r['estimate']:.1f}" if r["estimate"] else "-"
         err = f"{r['error']:+.1%}" if "error" in r else ""
-        line = (f"{name[:42]:42} {r['labels']:>6} {r['pairs']:>5} {est:>9} {r.get('truth', ''):>7} {err:>7}  "
+        line = (f"{name[:42]:42} {r['labels']:>6} {r['pairs']:>5} {r['doors']:>5} {est:>9} {r.get('truth', ''):>7} {err:>7}  "
                 f"{r.get('outcome', '(no truth)')}")
         if (b := before.get(name)) and b.get("outcome") != r.get("outcome"):
             line += f"   (was {b.get('outcome')})"
