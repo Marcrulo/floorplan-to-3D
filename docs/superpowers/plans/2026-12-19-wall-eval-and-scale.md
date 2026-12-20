@@ -144,6 +144,27 @@ run only their `.onnx` file through our own onnxruntime wrapper, not their code.
 
 7. **Answer keys again.** `tools/sample_plans.py fetch` (same seed, the homes still for sale) or the six in
    `experiments/`, marked in `tools/label_plans.py`. Needed before any door/window/room work can be judged.
+   *Done 2026-12-20:* `tools/key_eval.py` scores doors, windows and rooms against a `plan.key.json` beside
+   each of the six plans (local, like the images: opening ends and a point per named indoor room, original
+   pixels). Each plan runs at its true scale, so scale misses don't hide the later stages. The keys were
+   marked by Claude by eye on a pixel grid, starting from the detector's output; a person should look them
+   over (Marcus Bolig is the least certain). Baseline (`experiments/_work/key_eval_baseline.json`):
+
+   | plan | doors | windows | rooms (named right) |
+   |---|---|---|---|
+   | EDC | 3/4 | 3/5 | 3/5 (3) |
+   | Thomas Nielsen | 8/10 | 6/8 | 6/11 (6) |
+   | Gaarsdahl | 4/4 +1 | 2/3 +1 | 4/5 (3) |
+   | John Frandsen | 4/5 +1 | 2/2 | 5/5 (5) |
+   | Mæglerhuset | 1/6 +1 | 1/2 | 5/6 (5) |
+   | Marcus Bolig | 1/8 +2 | 1/4 | 0/8 (0) |
+   | **all** | **21/37 +5** | **15/24 +1** | **23/40 (22)** |
+
+   What the misses are: Mæglerhuset's five doors sit in thin walls (only rooms see those, step 6) and its
+   kitchen window is read as a door; EDC's glazed double-line corner (2 windows) and Altan door; Thomas
+   Nielsen's front door, a 1. Sal bedroom door and two small ground-floor windows; false finds are open
+   passages read as doors or windows (Gaarsdahl, John Frandsen). Rooms lost are mostly merges through
+   passages and Thomas Nielsen's ground floor (Entré and Køkken Alrum).
 8. **Doors and windows.** EDC's outer wall drawn as grey double lines and read as windows (its rooms leak out
    through it), EDC's light-grey door arcs. Classical first, on the answer keys.
 9. **ML second opinion for doors and windows** (only after 7): one ONNX model, our own wrapper, scored on the
