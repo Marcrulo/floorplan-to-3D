@@ -9,7 +9,7 @@ from floorplan.floors import split_floors
 from floorplan.image import load_gray, normalize_resolution, wall_mask
 from floorplan.merge import LABEL_OFFSET_M
 from floorplan.model import Label, Opening, Plan, Pt, Room, Wall
-from floorplan.ocr import Word, parse_labels, read_words
+from floorplan.ocr import Word, height_under_names, parse_labels, read_words
 from floorplan.openings import detect_openings, door_leaves
 from floorplan.rooms import detect_rooms
 from floorplan.scale import estimate_scale
@@ -21,7 +21,7 @@ DEFAULT_HEIGHT_M = 2.5
 def _detect(gray: np.ndarray, mask: np.ndarray, t: float, px_per_m: float, words: list[Word],
             names: list[Word]) -> tuple[list[Wall], list[Opening], list[Room]]:
     walls, openings = detect_openings(gray, mask, vectorize_walls(mask, t), t, px_per_m, words)
-    return walls, openings, detect_rooms(mask, walls, names, px_per_m)
+    return walls, openings, detect_rooms(mask, walls, names, px_per_m, gray, t, words)
 
 
 def _shifted_word(w: Word, dx: int, dy: int) -> Word:
@@ -39,6 +39,8 @@ def analyse(image_path: str, scale: float | None = None, height: float | None = 
     mask, t = wall_mask(gray)
     words = read_words(gray, mask)
     labels = parse_labels(words)
+    if labels.height_m is None and height is None:
+        labels.height_m = height_under_names(gray, labels.names)
     # One drawing, one scale: every floor's labels agree on it. --scale is in pixels of the original image.
     if scale:
         px_per_m = scale * factor

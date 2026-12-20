@@ -31,6 +31,8 @@ POINTLESS_RE = re.compile(r"^(\d{1,2})(\d{2})m$", re.IGNORECASE)
 CM_RE = re.compile(r"^\d{2,4}$")
 CM_RANGE = (50, 3000)
 H_INLINE_RE = re.compile(r"^H:(.+)$", re.IGNORECASE)  # "H:300", "H:2,57m"
+HEIGHT_M = (2.0, 4.0)  # a plausible room height
+HEIGHT_MARK_REACH = 3  # letter heights left of a measurement where a lost "H:" is looked for
 HEIGHT_WORDS = {"H", "LOFTSHØJDE"}  # a value right of one of these is the room height
 MIN_CONF = 30
 LANG = "dan"  # Tesseract language(s), e.g. "eng" or "dan+eng"
@@ -175,7 +177,27 @@ def read_words(gray: np.ndarray, mask: np.ndarray) -> list[Word]:
     vertical = [v for v in _vertical_words([(gray, 1.0), (clean, 2.0)])
                 if not any(_overlap_ratios(v, u)[0] > 0.3 and u.conf >= v.conf for u in upright)]
     words = [w for w in words if not any(_overlap_ratios(w, v)[0] > 0.3 and v.conf > w.conf for v in vertical)]
-    return words + vertical
+    return [_with_height_mark(gray, mask, w, words) for w in words] + vertical
+
+
+def _with_height_mark(gray: np.ndarray, mask: np.ndarray, w: Word, words: list[Word]) -> Word:
+    """A measurement with unread ink just left of it may be a room height whose "H:" OCR lost, digits often
+    misread with it (Mæglerhuset: "H: 2.76 m" read as "278m"). Read that line again from further left; only a
+    height reading replaces the word."""
+    if _metres(w.text) is None:
+        return w
+    x, y, bw, bh = w.box
+    x0 = max(0, x - HEIGHT_MARK_REACH * bh)
+    if any(o is not w and o.box[0] < x and o.box[0] + o.box[2] > x0 and abs(o.center[1] - w.center[1]) < bh
+           for o in words):
+        return w  # whatever is there was read already
+    region = (gray[y:y + bh, x0:x] < TEXT_INK) & ~mask[y:y + bh, x0:x].astype(bool)
+    if region.sum() < bh:  # blank, or only wall
+        return w
+    text = read_line(gray, (x0, y, x + bw, y + bh)).replace(" ", "")
+    if (h := H_INLINE_RE.match(text)) and _metres(h.group(1)) is not None:
+        return Word(text, (x0, y, x + bw - x0, bh), w.conf)
+    return w
 
 
 def _is_punct(text: str) -> bool:
@@ -305,3 +327,19 @@ def _phrases(names: list[Word]) -> list[Word]:
         x1, y1 = max(w.box[0] + w.box[2] for w in g), max(w.box[1] + w.box[3] for w in g)
         out.append(Word(text, (x0, y0, x1 - x0, y1 - y0), min(w.conf for w in g)))
     return out
+
+
+def height_under_names(gray: np.ndarray, names: list[Word]) -> float | None:
+    """The room height written under a room's name ("Stue" / "H:285"), for when no height was read: OCR can
+    take both lines for one word (Gaarsdahl), so read each name's block again as a block, twice the size."""
+    for w in names:
+        x, y, bw, bh = w.box
+        crop = gray[max(0, y - 4):y + 2 * bh + 4, max(0, x - bh):x + bw + bh]
+        if not crop.size:
+            continue
+        big = cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        for line in pytesseract.image_to_string(big, lang=LANG, config="--psm 6").splitlines():
+            if (h := H_INLINE_RE.match(line.replace(" ", ""))) and (v := _metres(h.group(1))) is not None \
+                    and HEIGHT_M[0] <= v <= HEIGHT_M[1]:
+                return v
+    return None

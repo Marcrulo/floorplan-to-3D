@@ -126,6 +126,22 @@ run only their `.onnx` file through our own onnxruntime wrapper, not their code.
 
 6. **Mæglerhuset's rooms and height.** With its scale fixed: why no rooms (light-grey walls not in the mask?
    leaks through the doors?), and why `H: 2.76 m` isn't read.
+   *Done 2026-12-20.* Rooms: Mæglerhuset had none because its interior walls are too thin for the wall mask
+   (no walls, so no doors in them) and its front door wasn't detected, so the whole flat reached the outside.
+   `detect_rooms` now also closes rooms (rooms only; the plan's walls and openings are unchanged) with the
+   thin strokes of `scale.span_stops`, the openings found among them, and `doorway_closers`: a wall's line
+   carried across a gap of at most 1.2 m ahead of a free end or corner, never through a room name, from
+   walls at least 1.5 t long (Thomas Nielsen's arrowheads at wall faces are not walls). Rooms per plan,
+   before -> after: EDC 1 -> 3, Thomas Nielsen 5 -> 6 (Repos/Værelse no longer merged), Gaarsdahl 3 -> 4,
+   John Frandsen 5 -> 5, Mæglerhuset 0 -> 5 (Entrè still open: its door is drawn as a leaf at 90° in a gap
+   between two corners), Marcus Bolig 0 -> 0. Rejected on the way: using the thin-stroke map as the wall
+   mask everywhere (Marcus Bolig 63 -> 239 walls) and re-running opening detection on it alone (lost John
+   Frandsen's window and a room). Still open: Mæglerhuset's thin interior walls are not walls in the 3D model.
+   Height: "H: 2.76 m" was read as "278m" with the "H:" lost; a measurement with unread ink just left of it
+   is read again from further left, kept only if it reads as a height. Gaarsdahl's "H:285" was swallowed
+   into a two-line "Stue" word; with no height found, the block under each room name is read again (2-4 m
+   only). Mæglerhuset 2.76 m, Gaarsdahl 2.85 m (were 2.50 default).
+
 7. **Answer keys again.** `tools/sample_plans.py fetch` (same seed, the homes still for sale) or the six in
    `experiments/`, marked in `tools/label_plans.py`. Needed before any door/window/room work can be judged.
 8. **Doors and windows.** EDC's outer wall drawn as grey double lines and read as windows (its rooms leak out

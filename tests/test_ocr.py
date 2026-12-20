@@ -130,3 +130,22 @@ def test_measurement_written_up_the_page_is_read():  # Mæglerhuset, Marcus Boli
     assert [v for v, _ in found] == [4.74]
     x, y = found[0][1].center
     assert 120 <= x <= 180 and 90 <= y <= 310  # turned back onto the page
+
+
+def _name_over_height(height_text):
+    import numpy as np
+    from floorplan.ocr import Word
+    gray = np.full((200, 300), 255, np.uint8)
+    cv2.putText(gray, "Stue", (100, 80), cv2.FONT_HERSHEY_SIMPLEX, 1.0, 0, 2)
+    cv2.putText(gray, height_text, (95, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.9, 0, 2)
+    return gray, [Word("Stue", (98, 55, 80, 60), 96)]  # OCR took both lines for one word (Gaarsdahl)
+
+
+def test_height_under_a_room_name_is_read_again():
+    from floorplan.ocr import height_under_names
+    assert height_under_names(*_name_over_height("H:285")) == pytest.approx(2.85)
+
+
+def test_implausible_height_under_a_name_is_ignored():
+    from floorplan.ocr import height_under_names
+    assert height_under_names(*_name_over_height("H:900")) is None
