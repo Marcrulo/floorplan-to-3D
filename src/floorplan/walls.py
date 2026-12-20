@@ -213,6 +213,37 @@ def _square_blocks(mask: np.ndarray, nodes: dict[int, list[float]], segs: list[t
     return out
 
 
+def _close_tjunctions(nodes: dict[int, list[float]], segs: list[tuple[int, int]], t: float) -> None:
+    """Pull a free wall end that stops just short of another wall onto it, closing the gap a room
+    would otherwise leak through. Only gaps narrower than a door (< ~1.2 wall thicknesses) are
+    closed, so no real opening is ever walled off; a doorway gap is many thicknesses wide."""
+    inc: dict[int, list[tuple[int, int]]] = {}
+    for s in segs:
+        inc.setdefault(s[0], []).append(s)
+        inc.setdefault(s[1], []).append(s)
+    for n, ss in inc.items():
+        if len(ss) != 1:
+            continue
+        p = nodes[n]
+        best, best_d = None, 1.2 * t  # close only gaps narrower than a door
+        for a, b in segs:
+            if a == n or b == n:
+                continue
+            pa, pb = nodes[a], nodes[b]
+            L2 = (pb[0] - pa[0]) ** 2 + (pb[1] - pa[1]) ** 2
+            if L2 == 0:
+                continue
+            u = ((p[0] - pa[0]) * (pb[0] - pa[0]) + (p[1] - pa[1]) * (pb[1] - pa[1])) / L2
+            if not 0.1 < u < 0.9:  # must T into the body of the other wall, not past its ends
+                continue
+            fx, fy = pa[0] + u * (pb[0] - pa[0]), pa[1] + u * (pb[1] - pa[1])
+            d = math.hypot(p[0] - fx, p[1] - fy)
+            if 0.3 * t < d < best_d:  # a real near-miss, not already touching
+                best, best_d = (fx, fy), d
+        if best is not None:
+            nodes[n] = [best[0], best[1]]
+
+
 def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
     t = thickness
     skel = skeletonize(mask.astype(bool))
@@ -332,6 +363,7 @@ def vectorize_walls(mask: np.ndarray, thickness: float) -> list[Wall]:
     segs = _square_blocks(mask, nodes, segs, t)
     if len(segs) > blocks:  # an L's free leg lines up with the wall end across its gap
         snap()
+    _close_tjunctions(nodes, segs, t)
 
     thick = {s: _thickness(mask, tuple(nodes[s[0]]), tuple(nodes[s[1]]), t) for s in segs}
 

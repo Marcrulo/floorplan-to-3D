@@ -1,0 +1,118 @@
+# Wall evaluation, the scale problem, and what next (2026-12-19)
+
+What a week of measuring found, and the plan it changed. The short version: walls are the strong part of the
+converter; **scale is what stops plans converting**, and its causes are now known; doors, windows and rooms
+can't be judged until answer keys exist again.
+
+## Where it stands
+
+- Branch `wall-detection-improvements`, **not committed**:
+  - `tools/wall_eval.py`: wall-only evaluation (no scale, no OCR), so plans whose scale fails are measured too.
+  - `src/floorplan/walls.py`: `_close_tjunctions`, a wall end that stops short of another wall (by less than
+    1.2 wall thicknesses, far less than any door) is pulled onto it.
+  - `.gitignore`: `experiments/`.
+- Tests: 149 passed, 9 skipped, 1 failed: `test_listing_images::test_save_svg_renders_white_background` needs
+  `gi` (PyGObject), which the README gets from system site-packages. Unrelated to this work.
+- `plans/samples/` and its answer keys (`plans/samples/labels/`) are **not on this machine**: the 7 keys the
+  2026-12-11 scorecard used are lost and must be made again.
+- Test set used here: six real listings in `experiments/` (local only, the images belong to their owners),
+  one plan each from EDC, Thomas Nielsen, Gaarsdahl, John Frandsen, Mæglerhuset and Marcus Bolig. Full
+  pipeline: 4 convert, Mæglerhuset and Marcus Bolig stop with `ScaleError`.
+
+## What was measured
+
+`tools/wall_eval.py` scores the detected walls against the plan's own line ink (dark strokes, skeletonised, long
+components): *ink-recall* (share of ink near a detected wall) and *precision* (share of detected wall on ink).
+The ink includes furniture, stairs, dimension lines and text, so recall can't reach 100 %; compare versions,
+not absolute values. A `<image>.wall.json` answer key, if present, is scored too.
+
+| plan | walls | ink-recall | precision |
+|---|---|---|---|
+| EDC | 27 | 29 % | 100 % |
+| Thomas Nielsen | 58 | 48 % | 100 % |
+| Gaarsdahl | 21 | 57 % | 100 % |
+| John Frandsen | 16 | 64 % | 100 % |
+| Mæglerhuset | 12 | 37 % | 100 % |
+| Marcus Bolig | 59 | 41 % | 100 % |
+
+Identical under OpenCV 4.11/numpy 1.26 and OpenCV 5.1/numpy 2.5. The debug images (`--debug`) show the
+missed ink is almost all non-wall: stair treads, furniture, dimension lines, glazing, text.
+
+What that settled about the 2026-12-11 wall ideas:
+
+- **Thin-line wall channel: rejected.** Prototyped three ways (thin ink the opening removes; plus parallel-pair
+  bridging; plus "long, straight, wall at both ends, not continuing the wall's line"). On every version the
+  only thing it reliably adds is **window glazing**, which runs straight between two wall ends exactly like a
+  thin wall, and slips the collinearity test at corners. Making windows into walls would cost windows and
+  rooms for almost no wall gain. "Marcus Bolig gets nothing" was a scale failure, not a wall one: its walls are
+  found (59).
+- **Two-mode wall thickness: not needed.** `t` equals the median per-wall thickness on all six (19 px after
+  normalising; Marcus Bolig 17), and per-wall thickness is already measured where it matters (`_thickness`).
+- **Closing T-junctions: rarely needed.** Five of six plans have no wall end that stops short of another wall;
+  Marcus Bolig has a few. Done anyway (above): it can't wall off a door, and it stops rooms leaking.
+
+## Scale is the blocker
+
+Both failures were traced label by label (`estimate_scale`: a label casts rays to the nearest walls, span ÷
+value is a candidate, candidates must give walls 0.10-0.60 m thick, and two must agree within 5 %).
+
+- **OCR never reads rotated labels.** `read_words` reads the upright image only. Mæglerhuset writes 4.74 m,
+  2.04 m, 2.00 m, 1.07 m, 0.91 m vertically; Marcus Bolig 347, 288, 380, 615, 216, 577, 625 CM. All missing.
+  OCR of a 90°-turned copy reads them (4 and 9 labels).
+- **Rays measure the wrong span.** They leak through windows and doors and through walls drawn in a light
+  colour (Mæglerhuset's bedroom-entrance wall is pale grey, not in the wall mask), or measure across a room
+  when the label belongs to a wall. Marcus Bolig dimensions along **dimension lines with end ticks**, often
+  over part of a wall or along a terrace outline, which wall rays can't measure at all.
+- **More labels alone make it worse.** Adding the rotated labels, Mæglerhuset returns **124 px/m, true ≈ 64**
+  (normalised px): a house half its size, with no error. Refusing is better than that. A door leaf is an
+  independent check: Mæglerhuset's living-room door is 0.84 m at the true scale and 0.44 m at 124.
+- Measured by hand (original image pixels, what `--scale` takes): **Mæglerhuset ≈ 222 px/m** (the 4.95 m wall
+  is 1098 px), **Marcus Bolig ≈ 55 px/m** (54-58 from three dimensions; rough, check it). With
+  `--scale 222`, Mæglerhuset converts: 15 walls, 2 doors, 1 window, but **0 rooms** although its room names are
+  read, and height 2.50 m (default) although it says `H: 2.76 m`.
+
+## ML: looked at, parked
+
+CPU inference is fine: three projects ship weights that run on a CPU in under ~2 s a plan
+([torch-floorplans](https://github.com/panedrone/torch-floorplans), Mask R-CNN, synthetic training, MIT;
+[FloorPlanNet](https://github.com/thatguywhodoestecheverysatnight/FloorPlanNet), 4 MB INT8 ONNX, synthetic
+training, MIT, half-finished; [floorplan-studio](https://github.com/ajayfjfj/floorplan-studio), SegFormer-B0 on
+CubiCasa5K, the only one with real-plan numbers, CC BY-NC). None reads scale, and all are weaker at walls
+than this converter (floorplan-studio: wall instance F1 7.5 %). Where one could help is doors and windows, as
+a second opinion, and that can only be judged with answer keys. All are single-author, new, with 0-2 stars:
+run only their `.onnx` file through our own onnxruntime wrapper, not their code.
+
+## Next steps, most useful first
+
+1. **Make the branch committable.** A unit test for `_close_tjunctions` in `tests/test_walls.py` (a stem
+   stopping 0.5 t short of a crossbar is pulled onto it; one stopping a door's width short is not). Then
+   commit.
+2. **Make scale measurable.** A scale truth per plan, measured by hand like above, and a scale check next to
+   `wall_eval.py`: estimated vs true per plan, counting *refused* and *wrong by more than 3 %* separately.
+   Wrong is the worse outcome. Verify the four that convert today (EDC 121, Thomas Nielsen 118, Gaarsdahl 77,
+   John Frandsen 77 normalised px/m) are right before trusting them as a baseline.
+3. **Read rotated labels.** OCR a 90°-turned copy (only for measurement-like words), turn the boxes back, and
+   let a vertical label measure vertically.
+4. **Measure the span a label belongs to.** Follow the wall the label sits beside to its ends (corner, wall
+   end), or the dimension line with ticks it sits on, instead of free rays.
+5. **Check before answering.** Test the winning scale against door leaves (0.7-1.0 m) and wall thickness;
+   if no group passes, refuse. Optional fallback when no labels work: scale from door leaves, marked as
+   approximate in the output and the CLI's message, instead of producing nothing.
+   *Done when:* Mæglerhuset and Marcus Bolig get scales within 3 % of truth, the other four don't change, and
+   no plan gets a wrong scale.
+6. **Mæglerhuset's rooms and height.** With its scale fixed: why no rooms (light-grey walls not in the mask?
+   leaks through the doors?), and why `H: 2.76 m` isn't read.
+7. **Answer keys again.** `tools/sample_plans.py fetch` (same seed, the homes still for sale) or the six in
+   `experiments/`, marked in `tools/label_plans.py`. Needed before any door/window/room work can be judged.
+8. **Doors and windows.** EDC's outer wall drawn as grey double lines and read as windows (its rooms leak out
+   through it), EDC's light-grey door arcs. Classical first, on the answer keys.
+9. **ML second opinion for doors and windows** (only after 7): one ONNX model, our own wrapper, scored on the
+   same keys as the classical detector.
+
+## Rules learned
+
+- Measure first. The wall plan of 2026-12-11 was ranked from impressions; measured, two of its three
+  steps had nothing to fix, and one would have broken windows.
+- A wrong scale is worse than no scale: the user can supply `--scale`, but can't see that a model is half size.
+- Glazing looks like a thin wall to every geometric test. Telling them apart needs the opening's context
+  (what the door/window detector knows), not the wall mask.

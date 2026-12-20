@@ -13,3 +13,6 @@ tests/fixtures/*.jpg
 # Drop folder: put your own floor plans here; only the folder itself is committed
 plans/*
 !plans/.gitkeep
+
+# Local experiments (synthetic plans + generated CAD files); kept out of the repo
+experiments/

@@ -110,3 +110,27 @@ def test_block_at_a_wall_end_does_not_pull_the_wall_aside():  # EDC: a pillar be
     mask, t = wall_mask(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
     inner = [w for w in vectorize_walls(mask, t) if w.start[0] == w.end[0] and abs(w.start[0] - x) < 20]
     assert inner and all(abs(w.start[0] - x) <= 2 for w in inner)
+
+
+def _stem_to_crossbar(gap: float, t: float = 20.0):
+    """A crossbar from (0, 0) to (200, 0) and a stem coming up from below that stops gap px short of it."""
+    from floorplan.walls import _close_tjunctions
+    nodes = {0: [0.0, 0.0], 1: [200.0, 0.0], 2: [100.0, gap], 3: [100.0, 150.0]}
+    _close_tjunctions(nodes, [(0, 1), (2, 3)], t)
+    return nodes
+
+
+def test_stem_just_short_of_a_wall_is_pulled_onto_it():  # Marcus Bolig: rooms leaked through sub-door gaps
+    nodes = _stem_to_crossbar(gap=10.0)  # 0.5 t short
+    assert nodes[2] == [100.0, 0.0]
+    assert nodes[0] == [0.0, 0.0] and nodes[1] == [200.0, 0.0]  # the crossbar stays put
+
+
+def test_door_width_gap_is_not_closed():
+    nodes = _stem_to_crossbar(gap=90.0)  # 0.9 m at 100 px/m, a door: 4.5 t
+    assert nodes[2] == [100.0, 90.0]
+
+
+def test_stem_already_touching_is_left_alone():
+    nodes = _stem_to_crossbar(gap=3.0)  # under 0.3 t: already joined, no need to move it
+    assert nodes[2] == [100.0, 3.0]
